@@ -5,9 +5,9 @@
 //! belongs to. A popup is never activated and never takes focus: keys still go to that window,
 //! which keeps the menu's key context and actions, and a text box keeps editing. The panel is
 //! drawn as before (rounded, shadow, fade) with room around it for the shadow, and the window is
-//! sized to it. Only the panel takes the mouse: a press on the room for the shadow acts on what is
-//! below it, as beside a Windows menu. It can reach past the main window, up to the edge of the
-//! monitor's work area, like a Windows menu.
+//! sized to it. On Windows only the panel takes the mouse; X11 keeps the shadow area interactive
+//! so it can dismiss the menu and forward clicks into the owner window. It can reach past the main
+//! window, up to the edge of the monitor's work area, like a Windows menu.
 //!
 //! Placement is done in physical screen pixels, so monitors with different scales line up:
 //! - at a point (a right-click): below and right of it, flipped up or left only where it doesn't
@@ -24,6 +24,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
+#[cfg(target_os = "linux")]
+use gpui::popup::PopupNotSupportedError;
 use gpui::popup::{PopupAnchor, PopupConstraintAdjustment, PopupGravity, PopupOptions};
 
 use crate::theme::UiFont as _;
@@ -38,8 +40,7 @@ use gpui::{
 /// dark theme is 6 px down with sigma 12 (#798), and the tab ghost `theme::elev_float` (at most
 /// 3 px down, sigma 6). The margins hold the visible part of a menu's shadow, about two sigmas
 /// past the panel on every side once its offset is counted: what they cut off of its tail darkens
-/// by well under 1%. Only the panel takes the mouse (`os_popup::set_hit_area`), so the larger room
-/// doesn't take clicks from what is under it.
+/// by well under 1%.
 pub(crate) const SHADOW_X: f32 = 28.;
 /// Room above the panel (the shadows are offset down, so less is needed than below).
 pub(crate) const SHADOW_TOP: f32 = 20.;
@@ -620,9 +621,11 @@ pub fn open(
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    let view_state = Rc::clone(&state);
-    let handle = cx
-        .open_window(options, move |_, cx| {
+    let view = || {
+        let view_state = Rc::clone(&state);
+        let content = Rc::clone(&content);
+        let dismiss = Rc::clone(&dismiss);
+        move |_: &mut Window, cx: &mut App| {
             cx.new(|_| PopupView {
                 state: view_state,
                 content,
@@ -630,9 +633,48 @@ pub fn open(
                 main: owner,
                 owner: reads_owner.then_some(owner),
             })
-        })
-        .inspect_err(|err| log::warn!("could not open a menu window: {err:#}"))
-        .ok()?;
+        }
+    };
+    let handle = match cx.open_window(options, view()) {
+        Ok(handle) => handle,
+        Err(error) => {
+            #[cfg(target_os = "linux")]
+            if error.downcast_ref::<PopupNotSupportedError>().is_some() {
+                let fallback = WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Point::default(),
+                        size(px(1.), px(1.)),
+                    ))),
+                    titlebar: None,
+                    focus: false,
+                    show: false,
+                    kind: WindowKind::PopUp,
+                    is_movable: false,
+                    is_resizable: false,
+                    is_minimizable: false,
+                    window_background: WindowBackgroundAppearance::Transparent,
+                    ..Default::default()
+                };
+                match cx.open_window(fallback, view()) {
+                    Ok(handle) => handle,
+                    Err(fallback_error) => {
+                        log::warn!(
+                            "could not open a menu window using the X11 fallback: {fallback_error:#}"
+                        );
+                        return None;
+                    }
+                }
+            } else {
+                log::warn!("could not open a menu window: {error:#}");
+                return None;
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                log::warn!("could not open a menu window: {error:#}");
+                return None;
+            }
+        }
+    };
     let handle: AnyWindowHandle = handle.into();
     state.window.set(Some(handle));
     group.0.borrow_mut().push(handle);
@@ -961,6 +1003,8 @@ fn hwnd_of(window: &Window) -> Option<isize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        #[cfg(target_os = "linux")]
+        RawWindowHandle::Xcb(handle) => Some(handle.window.get() as isize),
         _ => None,
     }
 }
