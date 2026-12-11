@@ -17,6 +17,8 @@ pub(super) mod clipboard;
 pub(super) mod desktop;
 pub(super) mod file_ops;
 pub(super) mod ipc;
+pub(crate) mod picker;
+pub(crate) mod portal;
 pub(crate) mod takeover;
 
 pub(crate) fn home() -> PathBuf {

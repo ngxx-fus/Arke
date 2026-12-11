@@ -190,6 +190,10 @@ impl Workspace {
     /// navigate), beside every other open window's (`session.rs`). Skipped until settings are
     /// loaded and the startup switch is done, so the previous session is not overwritten.
     pub(super) fn save_session_if_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        if self.portal_picker.is_some() {
+            return;
+        }
         if self.startup != Startup::Done || !SettingsStore::global(cx).read(cx).loaded {
             return;
         }
@@ -220,6 +224,10 @@ impl Workspace {
     /// Writes window position and size to settings 400 ms after it stops changing, so a drag does
     /// not notify every view on each frame.
     pub(super) fn remember_bounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        if self.portal_picker.is_some() {
+            return;
+        }
         let place = window_place(window);
         let id = window.window_handle().window_id();
         self.session.bounds_task = Some(cx.spawn(async move |_, cx| {

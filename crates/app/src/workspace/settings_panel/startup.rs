@@ -120,6 +120,18 @@ pub(super) fn takeover(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElem
     unless_portable(admin_line(row, on, cx))
 }
 
+/// Registers Arke as the XDG FileChooser backend independently of folder handling.
+pub(super) fn file_chooser_portal(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Folder,
+        t!("settings.file_chooser_portal"),
+        Some(t!("settings.file_chooser_portal_desc")),
+        switch("file-chooser-portal", p.s.file_chooser_portal, |st| {
+            st.file_chooser_portal = !st.file_chooser_portal;
+        }),
+    )
+}
+
 /// `row` with the line about programs running as administrator under it, while it applies.
 fn admin_line(row: AnyElement, on: bool, cx: &App) -> AnyElement {
     let status = crate::platform::takeover::admin_programs_status(cx);

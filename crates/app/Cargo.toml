@@ -51,6 +51,9 @@ jiff.workspace = true
 libc = "0.2"
 quick-xml.workspace = true
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
+ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "backend", "file_chooser"] }
+futures = { version = "0.3", features = ["thread-pool"] }
+mime_guess = "2"
 
 # Arke is Windows-only for now; on other targets build.rs stops with a clear message instead of
 # these failing to build (#57).

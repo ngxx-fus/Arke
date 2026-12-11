@@ -26,6 +26,16 @@ use crate::redraw::Stores;
 use crate::settings::{SettingsStore, TabLayout};
 use crate::theme::{self, UiFont as _};
 
+#[cfg(target_os = "linux")]
+pub(crate) struct PortalPicker {
+    pub(crate) request: crate::platform::portal::PickerRequest,
+    pub(crate) result: Arc<parking_lot::Mutex<Option<crate::platform::portal::PickerResponse>>>,
+    pub(crate) filename: Entity<crate::text_input::TextInput>,
+    pub(crate) filter_index: Option<usize>,
+    pub(crate) overwrite_armed: bool,
+    pub(crate) message: Option<String>,
+}
+
 mod arrange;
 mod dialogs;
 mod drag_watch;
@@ -381,6 +391,8 @@ const MENU_KEYS: &[&str] = &[
 ];
 
 pub(crate) struct Workspace {
+    #[cfg(target_os = "linux")]
+    pub(crate) portal_picker: Option<PortalPicker>,
     services: Services,
     tabs: Vec<Tab>,
     pub(crate) active: usize,
@@ -635,6 +647,8 @@ impl Workspace {
         let sidebar = cx.new(|cx| sidebar::Sidebar::new(this_ws, cx));
         let sidebar_events = cx.subscribe_in(&sidebar, window, Self::on_sidebar_event);
         let mut this = Self {
+            #[cfg(target_os = "linux")]
+            portal_picker: None,
             closed: Vec::new(),
             services,
             tabs: Vec::new(),
@@ -728,6 +742,173 @@ impl Workspace {
 
     pub(crate) fn active_view(&self) -> &Entity<Explorer> {
         self.tabs[self.active].view()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn set_portal_picker(
+        &mut self,
+        request: crate::platform::portal::PickerRequest,
+        result: Arc<parking_lot::Mutex<Option<crate::platform::portal::PickerResponse>>>,
+        cx: &mut Context<Self>,
+    ) {
+        use std::os::unix::ffi::OsStringExt;
+
+        let current_file = request
+            .current_file
+            .as_ref()
+            .map(|bytes| PathBuf::from(std::ffi::OsString::from_vec(bytes.clone())));
+        let initial_name = request.current_name.clone().or_else(|| {
+            current_file
+                .as_ref()
+                .and_then(|path| path.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+        });
+        let filename = cx.new(|cx| {
+            let mut input =
+                crate::text_input::TextInput::new("File name".to_owned(), cx).key_stop();
+            if let Some(name) = initial_name {
+                input.set_text(name, cx);
+            }
+            input
+        });
+        let filter_index = request
+            .current_filter
+            .filter(|index| *index < request.filters.len())
+            .or_else(|| (!request.filters.is_empty()).then_some(0));
+        self.portal_picker = Some(PortalPicker {
+            request,
+            result,
+            filename,
+            filter_index,
+            overwrite_armed: false,
+            message: None,
+        });
+        let selected_filter = self.portal_picker.as_ref().and_then(|picker| {
+            picker
+                .filter_index
+                .and_then(|index| picker.request.filters.get(index).cloned())
+        });
+        let view = self.active_view().clone();
+        view.update(cx, |explorer, cx| {
+            explorer.set_portal_filter(selected_filter, cx)
+        });
+        cx.notify();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn set_portal_filter(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+        let view = self.active_view().clone();
+        let Some(picker) = self.portal_picker.as_mut() else {
+            return;
+        };
+        picker.filter_index = index;
+        picker.message = None;
+        let filter = index.and_then(|index| picker.request.filters.get(index).cloned());
+        view.update(cx, |explorer, cx| explorer.set_portal_filter(filter, cx));
+        cx.notify();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn accept_portal_picker(&mut self, cx: &mut Context<Self>) {
+        use std::os::unix::ffi::OsStringExt;
+
+        let view_entity = self.active_view().clone();
+        let Some(picker) = self.portal_picker.as_mut() else {
+            return;
+        };
+        let request = &picker.request;
+        let (folder, selected) = {
+            let view = view_entity.read(cx);
+            let Some(model) = view.model.as_ref() else {
+                picker.message = Some("The current folder is still loading.".to_owned());
+                cx.notify();
+                return;
+            };
+            let selected = view
+                .selection
+                .names()
+                .filter_map(|name| {
+                    model
+                        .entries
+                        .iter()
+                        .find(|entry| entry.name == *name)
+                        .map(|entry| (model.path.join(&*entry.name), entry.is_dir_like()))
+                })
+                .collect::<Vec<_>>();
+            (model.path.clone(), selected)
+        };
+
+        let paths = match request.mode {
+            crate::platform::portal::PickerMode::Open if request.directory => {
+                let path = selected
+                    .iter()
+                    .find(|(_, directory)| *directory)
+                    .map(|(path, _)| path.clone())
+                    .unwrap_or(folder);
+                vec![path]
+            }
+            crate::platform::portal::PickerMode::Open => {
+                let mut paths: Vec<_> = selected
+                    .into_iter()
+                    .filter_map(|(path, directory)| (!directory).then_some(path))
+                    .collect();
+                paths.sort();
+                if paths.is_empty() {
+                    picker.message = Some("Select a file first.".to_owned());
+                    cx.notify();
+                    return;
+                }
+                if !request.multiple {
+                    paths.truncate(1);
+                }
+                paths
+            }
+            crate::platform::portal::PickerMode::Save => {
+                let name = picker.filename.read(cx).committed_text();
+                let name = name.trim();
+                if name.is_empty()
+                    || name == "."
+                    || name == ".."
+                    || Path::new(name).components().count() != 1
+                {
+                    picker.message = Some("Enter a file name in this folder.".to_owned());
+                    cx.notify();
+                    return;
+                }
+                let path = folder.join(name);
+                if path.exists() && !picker.overwrite_armed {
+                    picker.overwrite_armed = true;
+                    picker.message =
+                        Some("This file exists. Select Overwrite to replace it.".to_owned());
+                    cx.notify();
+                    return;
+                }
+                vec![path]
+            }
+            crate::platform::portal::PickerMode::SaveFiles => {
+                let folder = selected
+                    .iter()
+                    .find(|(_, directory)| *directory)
+                    .map(|(path, _)| path.clone())
+                    .unwrap_or(folder);
+                vec![folder]
+            }
+        };
+        let choices = picker
+            .request
+            .choices
+            .iter()
+            .map(|choice| (choice.id.clone(), choice.selected.clone()))
+            .collect();
+        *picker.result.lock() = Some(crate::platform::portal::PickerResponse {
+            paths: paths
+                .into_iter()
+                .map(|path| path.into_os_string().into_vec())
+                .collect(),
+            choices,
+            current_filter: picker.filter_index,
+        });
+        cx.quit();
     }
 
     /// Tab and pane index of this `Explorer`.

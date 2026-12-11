@@ -245,7 +245,7 @@ impl Explorer {
     /// The displayed list: filter results when there's a query, otherwise the whole folder.
     pub(crate) fn view(&self) -> Option<Arc<Vec<Entry>>> {
         let model = self.model.as_ref()?;
-        if self.is_filtering()
+        let entries = if self.is_filtering()
             && let Some(f) = self
                 .filter
                 .result
@@ -254,12 +254,39 @@ impl Explorer {
         {
             // Keep the previous result while the filter recomputes so the full list doesn't flash
             // back.
-            return Some(Arc::clone(&f.entries));
+            Arc::clone(&f.entries)
+        } else if let Some(tree) = self.tree_view() {
+            tree
+        } else {
+            Arc::clone(&model.entries)
+        };
+        #[cfg(target_os = "linux")]
+        if let Some(filter) = &self.portal_filter {
+            return Some(Arc::new(
+                entries
+                    .iter()
+                    .filter(|entry| {
+                        let path = model.path.join(&*entry.name);
+                        entry.is_dir_like()
+                            || crate::platform::portal::matches_picker_filter(&path, filter)
+                    })
+                    .cloned()
+                    .collect(),
+            ));
         }
-        if let Some(tree) = self.tree_view() {
-            return Some(tree);
-        }
-        Some(Arc::clone(&model.entries))
+        Some(entries)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn set_portal_filter(
+        &mut self,
+        filter: Option<crate::platform::portal::PickerFilter>,
+        cx: &mut Context<Self>,
+    ) {
+        self.portal_filter = filter;
+        self.portal_chooser = true;
+        self.selection.clear();
+        cx.notify();
     }
 
     /// No name and no filters to search for (blank, or `content:""` still being typed).

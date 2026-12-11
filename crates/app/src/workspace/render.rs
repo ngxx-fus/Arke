@@ -90,6 +90,10 @@ impl Render for Workspace {
         self.sidebar.update(cx, |s, cx| s.set_props(props, cx));
         self.begin_layout_frame(cx);
         let body = self.render_body(start_clock, window, cx);
+        #[cfg(target_os = "linux")]
+        let picker_controls = self.render_portal_picker_controls(window, cx);
+        #[cfg(not(target_os = "linux"))]
+        let picker_controls: Option<AnyElement> = None;
         // The layout editor, while it is open, over the window as it is drawn (`edit_layout.rs`);
         // nothing of it is built otherwise.
         let editor = self.render_layout_editor(window, cx);
@@ -257,6 +261,7 @@ impl Render for Workspace {
                 }
             })
             .child(body)
+            .children(picker_controls)
             .child(Self::watch_pointer_exit(cx))
             .children(self.render_split_drop_zone(cx))
             // Horizontal tabs: the pin zone floats under the start of the strip, where the pinned
@@ -344,6 +349,170 @@ impl Render for Workspace {
             .children(crate::frame_probe::marker())
             // Last, so it is what a screen reader finds at the window's bottom edge.
             .children(self.render_status_line(cx))
+    }
+}
+
+impl Workspace {
+    #[cfg(target_os = "linux")]
+    fn render_portal_picker_controls(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use crate::components::{Button, ButtonSize, ButtonVariant};
+        use crate::platform::portal::PickerMode;
+
+        let picker = self.portal_picker.as_ref()?;
+        let save_mode = matches!(picker.request.mode, PickerMode::Save);
+        let accept_label = picker
+            .request
+            .accept_label
+            .as_deref()
+            .filter(|label| !label.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if picker.overwrite_armed {
+                    "Overwrite".to_owned()
+                } else {
+                    match picker.request.mode {
+                        PickerMode::Save | PickerMode::SaveFiles => "Save".to_owned(),
+                        PickerMode::Open if picker.request.directory => "Select folder".to_owned(),
+                        PickerMode::Open => t!("menu.open").into_owned(),
+                    }
+                }
+            });
+        let mut filters = Vec::new();
+        if !picker.request.filters.is_empty() {
+            filters.push(
+                Button::new("portal-filter-all", "All files")
+                    .size(ButtonSize::Small)
+                    .variant(ButtonVariant::Subtle)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_portal_filter(None, cx);
+                    }))
+                    .into_div()
+                    .into_any_element(),
+            );
+            for (index, filter) in picker.request.filters.iter().enumerate() {
+                let selected = picker.filter_index == Some(index);
+                filters.push(
+                    Button::new(("portal-filter", index), filter.label.clone())
+                        .size(ButtonSize::Small)
+                        .variant(if selected {
+                            ButtonVariant::Standard
+                        } else {
+                            ButtonVariant::Subtle
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_portal_filter(Some(index), cx);
+                        }))
+                        .into_div()
+                        .into_any_element(),
+                );
+            }
+        }
+        let mut choices = Vec::new();
+        for (choice_index, choice) in picker.request.choices.iter().enumerate() {
+            choices.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme::s_2())
+                    .child(
+                        div()
+                            .text_size(theme::fs_12())
+                            .text_color(theme::text_muted())
+                            .child(choice.label.clone()),
+                    )
+                    .children(choice.options.iter().enumerate().map(
+                        |(option_index, (value, label))| {
+                            let selected = choice.selected == *value;
+                            let value = value.clone();
+                            Button::new(
+                                format!("portal-choice-{choice_index}-{option_index}"),
+                                label.clone(),
+                            )
+                            .size(ButtonSize::Small)
+                            .variant(if selected {
+                                ButtonVariant::Standard
+                            } else {
+                                ButtonVariant::Subtle
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(picker) = this.portal_picker.as_mut()
+                                    && let Some(choice) =
+                                        picker.request.choices.get_mut(choice_index)
+                                {
+                                    choice.selected.clone_from(&value);
+                                    cx.notify();
+                                }
+                            }))
+                            .into_div()
+                        },
+                    ))
+                    .into_any_element(),
+            );
+        }
+
+        let cancel = Button::new("portal-cancel", t!("confirm.cancel").into_owned())
+            .size(ButtonSize::Regular)
+            .on_click(cx.listener(|_, _, _, cx| cx.quit()))
+            .into_div();
+        let accept = Button::new("portal-accept", accept_label)
+            .size(ButtonSize::Regular)
+            .variant(ButtonVariant::Primary)
+            .on_click(cx.listener(|this, _, _, cx| this.accept_portal_picker(cx)))
+            .into_div();
+        let filename = save_mode.then(|| picker.filename.clone());
+        Some(
+            div()
+                .id("portal-picker-controls")
+                .flex()
+                .flex_none()
+                .flex_col()
+                .gap(theme::s_4())
+                .border_t_1()
+                .border_color(theme::line())
+                .bg(theme::paper())
+                .px(theme::s_12())
+                .py(theme::s_8())
+                .when_some(filename, |d, filename| {
+                    d.child(crate::components::field(&filename, window, cx))
+                })
+                .when(!filters.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(theme::s_2())
+                            .children(filters),
+                    )
+                })
+                .children(choices)
+                .children(
+                    self.portal_picker
+                        .as_ref()
+                        .and_then(|picker| picker.message.as_ref())
+                        .map(|message| {
+                            div()
+                                .text_size(theme::fs_12())
+                                .text_color(theme::danger())
+                                .child(message.clone())
+                                .into_any_element()
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(theme::s_4())
+                        .child(cancel)
+                        .child(accept),
+                )
+                .into_any_element(),
+        )
     }
 }
 

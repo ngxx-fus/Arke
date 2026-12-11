@@ -43,6 +43,8 @@ pub(crate) mod windows;
 /// The operating system's [`crate::shell::Shell`].
 #[cfg(not(windows))]
 pub(crate) use unported::SystemShell;
+#[cfg(target_os = "linux")]
+pub(crate) use unported::linux::portal;
 #[cfg(windows)]
 pub(crate) use windows::WinShell as SystemShell;
 

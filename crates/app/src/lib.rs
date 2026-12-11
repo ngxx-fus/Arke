@@ -214,6 +214,14 @@ pub fn run() -> std::process::ExitCode {
         };
         return run_api_cli(json.trim());
     }
+    #[cfg(target_os = "linux")]
+    if args.get(1).map(String::as_str) == Some(crate::platform::portal::SERVICE_ARG) {
+        return crate::platform::portal::run_service();
+    }
+    #[cfg(target_os = "linux")]
+    if args.get(1).map(String::as_str) == Some("--portal-picker") {
+        return crate::platform::portal::run_picker_cli();
+    }
     // The platform's own one-shot helpers (on Windows a Browse button's file dialog, and whether
     // the shell reaches Arke's folder-open COM class).
     if let Some(code) = platform::sys::run_helper(&args) {
@@ -548,6 +556,10 @@ fn app_main(mut args: Args) {
         // or not; only the resident Arke decides whether the folder verbs call it.
         if bench.is_none() {
             platform::takeover::follow_registration(&store, resident, cx);
+        }
+        #[cfg(target_os = "linux")]
+        if bench.is_none() {
+            platform::portal::follow_registration(&store, cx);
         }
         if bench.is_none() {
             follow_jump_list(&store, cx);

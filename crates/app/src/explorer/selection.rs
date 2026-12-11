@@ -685,6 +685,10 @@ impl Explorer {
         if is_dir {
             self.navigate(path, NavKind::New, cx);
         } else {
+            #[cfg(target_os = "linux")]
+            if self.portal_chooser {
+                return;
+            }
             self.open_file(path, cx);
         }
     }
