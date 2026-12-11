@@ -356,6 +356,7 @@ dependencies = [
  "gpui-pre-platform",
  "gpui-pre-windows",
  "image",
+ "jiff",
  "libc",
  "log",
  "minisign",
@@ -363,6 +364,7 @@ dependencies = [
  "parking_lot",
  "percent-encoding",
  "proptest",
+ "quick-xml 0.42.0",
  "raw-window-handle",
  "rust-i18n",
  "rust-i18n-support",
@@ -374,6 +376,7 @@ dependencies = [
  "unicode-segmentation",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "zbus",
  "zip",
 ]
 

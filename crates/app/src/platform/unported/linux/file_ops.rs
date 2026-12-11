@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arke_core::failure::FailReason;
 
 use crate::shell::{
-    FileOp, Found, ItemFailure, Landing, OpOutcome, OpProgress, Placed, PutBack, SettledOp,
-    ShellError, Undo,
+    FileOp, Found, ItemFailure, Landing, OpOutcome, OpProgress, Placed, PutBack, RecycledItem,
+    SettledOp, ShellError, Undo,
 };
 
 static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
@@ -194,6 +194,7 @@ fn transfer_item(
 
     let mut target = target_for(item)?;
     let replacing = item.landing == Landing::Replaces;
+    let duplicate = item.landing == Landing::Duplicate;
     let mut backup = None;
     if let Some(found) = found(&target)? {
         if replacing {
@@ -201,8 +202,12 @@ fn transfer_item(
                 return Err(StepError::Io(name_taken()));
             }
             backup = Some(trash(&target, progress)?);
-        } else if settled.renames_on_collision() {
-            target = unique_sibling(&target)?;
+        } else if duplicate {
+            let base = item
+                .source
+                .file_name()
+                .map_or_else(|| target.clone(), |name| item.folder.join(name));
+            target = unique_sibling(&base)?;
         } else {
             return Err(StepError::Io(name_taken()));
         }
@@ -221,11 +226,13 @@ fn transfer_item(
         match result {
             Ok(()) => return Ok(Some((target, backup))),
             Err(StepError::Io(error))
-                if error.raw_os_error() == Some(libc::EEXIST)
-                    && !replacing
-                    && settled.renames_on_collision() =>
+                if error.raw_os_error() == Some(libc::EEXIST) && duplicate =>
             {
-                target = unique_sibling(&target)?;
+                let base = item
+                    .source
+                    .file_name()
+                    .map_or_else(|| target.clone(), |name| item.folder.join(name));
+                target = unique_sibling(&base)?;
             }
             Err(error) => {
                 if let Some(backup) = backup
@@ -1217,6 +1224,213 @@ fn restore_trashed(from: &Path, to: &Path, progress: &Arc<OpProgress>) -> Result
     Ok(())
 }
 
+/// Lists items across the user's XDG Trash and per-volume `.Trash-$UID` / `.Trash/$UID` folders,
+/// handing batches to `found` until done or `found` returns `false`.
+pub(crate) fn recycle_bin(
+    found: &mut dyn FnMut(Vec<RecycledItem>) -> bool,
+) -> Result<(), ShellError> {
+    const BATCH: usize = 64;
+    let mut batch = Vec::with_capacity(BATCH);
+    for (trash_root, topdir) in trash_roots() {
+        if !read_trash_dir(&trash_root, topdir.as_deref(), &mut batch, BATCH, found) {
+            return Ok(());
+        }
+    }
+    if !batch.is_empty() {
+        let _ = found(batch);
+    }
+    Ok(())
+}
+
+fn trash_roots() -> Vec<(PathBuf, Option<PathBuf>)> {
+    let mut roots = Vec::new();
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        let data_home = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home.join(".local/share"));
+        let home_trash = data_home.join("Trash");
+        if home_trash.is_dir() {
+            roots.push((home_trash, None));
+        }
+    }
+    // SAFETY: `getuid()` takes no arguments and always succeeds.
+    let uid = unsafe { libc::getuid() };
+    if let Ok(mounts) = fs::read_to_string("/proc/self/mounts") {
+        for line in mounts.lines() {
+            let mut fields = line.split_whitespace();
+            let (Some(_dev), Some(raw_dir)) = (fields.next(), fields.next()) else {
+                continue;
+            };
+            if raw_dir.starts_with("/proc")
+                || raw_dir.starts_with("/sys")
+                || raw_dir.starts_with("/dev")
+            {
+                continue;
+            }
+            let mount = PathBuf::from(
+                raw_dir
+                    .replace("\\040", " ")
+                    .replace("\\011", "\t")
+                    .replace("\\134", "\\"),
+            );
+            for candidate in [
+                mount.join(format!(".Trash-{uid}")),
+                mount.join(".Trash").join(uid.to_string()),
+            ] {
+                if candidate.is_dir() && !roots.iter().any(|(r, _)| r == &candidate) {
+                    roots.push((candidate, Some(mount.clone())));
+                }
+            }
+        }
+    }
+    roots
+}
+
+fn read_trash_dir(
+    trash_root: &Path,
+    topdir: Option<&Path>,
+    batch: &mut Vec<RecycledItem>,
+    limit: usize,
+    found: &mut dyn FnMut(Vec<RecycledItem>) -> bool,
+) -> bool {
+    let files_dir = trash_root.join("files");
+    let info_dir = trash_root.join("info");
+    let Ok(entries) = fs::read_dir(&files_dir) else {
+        return true;
+    };
+    for entry in entries.flatten() {
+        let file_path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&file_path) else {
+            continue;
+        };
+        let trash_name = entry.file_name();
+        let info_path = trash_info_path(&info_dir, &trash_name);
+        let (orig_path, deleted) = fs::read_to_string(&info_path)
+            .ok()
+            .and_then(|text| parse_trash_info(&text, topdir))
+            .unwrap_or_else(|| (PathBuf::from(&trash_name), meta.modified().ok()));
+        let name = orig_path.file_name().map_or_else(
+            || trash_name.to_string_lossy().into_owned(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let from = orig_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
+        let is_dir = meta.is_dir();
+        let size = count_bytes(&file_path).unwrap_or(0);
+        batch.push(RecycledItem {
+            now: file_path.to_string_lossy().into_owned(),
+            name,
+            from,
+            deleted,
+            size,
+            is_dir,
+        });
+        if batch.len() >= limit && !found(std::mem::replace(batch, Vec::with_capacity(limit))) {
+            return false;
+        }
+    }
+    true
+}
+
+fn parse_trash_info(
+    text: &str,
+    topdir: Option<&Path>,
+) -> Option<(PathBuf, Option<std::time::SystemTime>)> {
+    let mut path: Option<PathBuf> = None;
+    let mut deleted: Option<std::time::SystemTime> = None;
+    let mut in_section = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_section = line.eq_ignore_ascii_case("[Trash Info]");
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        if let Some(raw_path) = line.strip_prefix("Path=") {
+            let bytes: Vec<u8> = percent_encoding::percent_decode_str(raw_path.trim()).collect();
+            let decoded = PathBuf::from(OsStr::from_bytes(&bytes));
+            path = Some(match (decoded.is_absolute(), topdir) {
+                (true, _) | (false, None) => decoded,
+                (false, Some(top)) => top.join(decoded),
+            });
+        } else if let Some(raw_date) = line.strip_prefix("DeletionDate=") {
+            deleted = parse_trash_date(raw_date.trim());
+        }
+    }
+    Some((path?, deleted))
+}
+
+fn parse_trash_date(s: &str) -> Option<std::time::SystemTime> {
+    let (date, time) = s.split_once('T')?;
+    let mut d = date.split('-');
+    let mut t = time.split(':');
+    let year: i32 = d.next()?.parse().ok()?;
+    let month: i32 = d.next()?.parse().ok()?;
+    let day: i32 = d.next()?.parse().ok()?;
+    let hour: i32 = t.next()?.parse().ok()?;
+    let min: i32 = t.next()?.parse().ok()?;
+    let sec: i32 = t.next()?.parse().ok()?;
+    // SAFETY: `tm` is plain old data; zeroing initializes every field validly.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    tm.tm_year = year - 1900;
+    tm.tm_mon = month - 1;
+    tm.tm_mday = day;
+    tm.tm_hour = hour;
+    tm.tm_min = min;
+    tm.tm_sec = sec;
+    tm.tm_isdst = -1;
+    // SAFETY: `tm` is a valid `libc::tm` pointer.
+    let epoch = unsafe { libc::mktime(&raw mut tm) };
+    let secs = u64::try_from(epoch).ok()?;
+    Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+}
+
+/// Permanently deletes `items` from XDG Trash along with their `.trashinfo` files.
+pub(crate) fn recycle_purge(
+    items: &[RecycledItem],
+    progress: &OpProgress,
+) -> Result<OpOutcome, ShellError> {
+    progress.work_in_bytes.store(false, Ordering::Relaxed);
+    progress
+        .work_total
+        .store(items.len() as u64, Ordering::Relaxed);
+    progress.work_done.store(0, Ordering::Relaxed);
+
+    let mut failed = Vec::new();
+    let mut cancelled = false;
+    let mut partial = None;
+    for item in items {
+        if progress.cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        let path = PathBuf::from(&item.now);
+        let mut started = false;
+        match remove_cancellable(&path, progress, &mut started) {
+            Ok(()) => {
+                if let Some(info) = trash_info_for(&path) {
+                    remove_trash_info(&info);
+                }
+                item_done(progress, false);
+            }
+            Err(StepError::Cancelled) => {
+                cancelled = true;
+                if started {
+                    partial = Some(item.name.clone());
+                }
+                break;
+            }
+            Err(StepError::Io(error)) => failed.push(failure_for(&path, error)),
+        }
+    }
+    finish(progress, cancelled, partial, failed, true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1302,5 +1516,63 @@ mod tests {
         assert!(matches!(result, Ok(OpOutcome::Cancelled)));
         assert!(undo.is_none());
         assert!(!dest.join("source.txt").exists());
+    }
+
+    #[test]
+    fn duplicate_in_same_folder_picks_numbered_copy_names() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("note.txt");
+        fs::write(&file, "hello").unwrap();
+        let op = FileOp::Copy {
+            sources: vec![file],
+            dest: temp.path().to_path_buf(),
+        };
+        let (r1, _) = perform(&op, &progress());
+        let (r2, _) = perform(&op, &progress());
+        assert!(matches!(r1, Ok(OpOutcome::Done)));
+        assert!(matches!(r2, Ok(OpOutcome::Done)));
+        assert!(temp.path().join("note (copy).txt").is_file());
+        assert!(temp.path().join("note (copy 2).txt").is_file());
+    }
+
+    #[test]
+    fn trash_info_parses_and_purge_removes_file_and_metadata() {
+        let temp = tempfile::tempdir().unwrap();
+        let trash_root = temp.path().join("Trash");
+        let files = trash_root.join("files");
+        let info = trash_root.join("info");
+        fs::create_dir_all(&files).unwrap();
+        fs::create_dir_all(&info).unwrap();
+        let trashed = files.join("doc.txt");
+        fs::write(&trashed, "bye").unwrap();
+        fs::write(
+            info.join("doc.txt.trashinfo"),
+            "[Trash Info]\nPath=/home/fus/My%20Docs/doc.txt\nDeletionDate=2026-12-11T21:00:00\n",
+        )
+        .unwrap();
+
+        let mut listed = Vec::new();
+        let mut batch = Vec::new();
+        assert!(read_trash_dir(
+            &trash_root,
+            None,
+            &mut batch,
+            64,
+            &mut |b| {
+                listed.extend(b);
+                true
+            }
+        ));
+        listed.extend(batch);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "doc.txt");
+        assert_eq!(listed[0].from, PathBuf::from("/home/fus/My Docs"));
+        assert_eq!(listed[0].size, 3);
+        assert!(listed[0].deleted.is_some());
+
+        let outcome = recycle_purge(&listed, &OpProgress::default()).unwrap();
+        assert_eq!(outcome, OpOutcome::Done);
+        assert!(!trashed.exists());
+        assert!(!info.join("doc.txt.trashinfo").exists());
     }
 }

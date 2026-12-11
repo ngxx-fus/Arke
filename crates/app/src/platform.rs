@@ -63,6 +63,9 @@ pub(crate) use unported::SharedTexture;
 
 /// The system's handle to dropped or copied data, which a [`VirtualDrop`] is taken from
 /// (Windows: an `IDataObject`). Only the fake shell of the tests holds one.
+#[cfg(all(not(windows), test))]
+#[derive(Clone, Debug)]
+pub(crate) struct DropData;
 #[cfg(all(windows, test))]
 pub(crate) use ::windows::Win32::System::Com::IDataObject as DropData;
 

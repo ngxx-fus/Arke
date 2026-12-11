@@ -167,11 +167,15 @@ pub(crate) use super::windows::{drop_allows, show_drop_effect};
 // asks what to do (false with no such drag)
 #[cfg(not(windows))]
 pub(crate) use super::unported::sys::dropped_with_right_button;
+#[cfg(all(not(windows), test))]
+pub(crate) use super::unported::sys::set_right_button_drop;
 #[cfg(windows)]
 pub(crate) use super::windows::dropped_with_right_button;
 #[cfg(all(windows, test))]
 pub(crate) use super::windows::set_right_button_drop;
 // Tests: what the cursor of a drag from another program last showed
+#[cfg(all(not(windows), test))]
+pub(crate) use super::unported::sys::take_shown_drop_effect;
 #[cfg(all(windows, test))]
 pub(crate) use super::windows::take_shown_drop_effect;
 // Runs `f` on a thread of its own set up as the system's file operations need (Windows: a
@@ -187,6 +191,8 @@ pub(crate) use super::unported::sys::file_in_use;
 #[cfg(windows)]
 pub(crate) use super::windows::file_in_use;
 // Tests: sets all of a file's times, the creation time included
+#[cfg(all(not(windows), test))]
+pub(crate) use super::unported::sys::set_file_times;
 #[cfg(all(windows, test))]
 pub(crate) use super::windows::set_file_times;
 
@@ -209,6 +215,8 @@ pub(crate) use super::unported::sys::free_space;
 pub(crate) use super::windows::free_space;
 
 // Tests: a temp folder whose path is longer than `MAX_PATH`, and the profile folder's label.
+#[cfg(all(not(windows), test))]
+pub(crate) use super::unported::sys::profile_label;
 #[cfg(all(windows, test))]
 pub(crate) use super::windows::{long_tempdir, profile_label};
 

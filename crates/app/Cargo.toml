@@ -45,9 +45,12 @@ thiserror.workspace = true
 flate2.workspace = true
 foldhash = "0.2"
 
-# Linux port: local time zone and disk space (localtime_r, statvfs); already in the build
+# Linux port: local time zone, disk space, XDG XML files and D-Bus FileManager1; all already in Cargo.lock
 [target.'cfg(target_os = "linux")'.dependencies]
+jiff.workspace = true
 libc = "0.2"
+quick-xml.workspace = true
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 
 # Arke is Windows-only for now; on other targets build.rs stops with a clear message instead of
 # these failing to build (#57).

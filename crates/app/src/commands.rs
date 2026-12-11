@@ -786,7 +786,7 @@ mod global_tests {
 }
 
 /// #883: Shift with a symbol key is shown as the keys pressed, not as the symbol Windows reports.
-#[cfg(test)]
+#[cfg(all(windows, test))]
 mod shifted_symbol_tests {
     use super::*;
 

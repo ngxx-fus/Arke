@@ -14,6 +14,7 @@ use arke_remote::RemoteResult;
 use arke_remote::mtp::{Device, NoDevices, Object, Portable};
 
 use super::VirtualDrop;
+#[cfg(not(target_os = "linux"))]
 use crate::instance::{Asked, Quit, Reply, Request, SendOutcome};
 use crate::platform::error::PlatformError;
 use crate::platform::{DriveEvent, DropEffect};
@@ -109,14 +110,19 @@ impl Portable for SystemPortable {
 
 // ─── Locale
 
-/// The UI language: `ARKE_LANG` when set, as on Windows, else English (the system's language
-/// isn't read here).
+/// The UI language: `ARKE_LANG` when set, else POSIX locale on Linux, else English.
 pub(crate) fn ui_locale() -> String {
+    #[cfg(target_os = "linux")]
+    return super::linux::ui_locale();
+    #[cfg(not(target_os = "linux"))]
     std::env::var("ARKE_LANG").unwrap_or_else(|_| "en".to_owned())
 }
 
-/// The user's locale name: a neutral default, the system's isn't read here.
+/// The user's locale name (`en-US`, `vi-VN`, ...).
 pub(crate) fn user_locale_name() -> String {
+    #[cfg(target_os = "linux")]
+    return super::linux::user_locale_name();
+    #[cfg(not(target_os = "linux"))]
     "en-US".to_owned()
 }
 
@@ -233,9 +239,22 @@ pub(crate) fn clock() -> arke_core::index_query::Clock {
 /// Lowers this thread's I/O priority: left as it is here.
 pub(crate) fn lower_io_priority() {}
 
-/// Opens `target` in the system's file manager: not supported here.
-pub(crate) fn open_in_explorer(_target: &str) -> bool {
-    false
+/// Opens `target` in the system's file manager when it isn't Arke itself.
+pub(crate) fn open_in_explorer(target: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let arke_is_default = super::linux::desktop::default_desktop_id("inode/directory")
+            .is_some_and(|id| id.eq_ignore_ascii_case("arke.desktop"));
+        if !arke_is_default {
+            return super::linux::spawn("xdg-open", [target]).is_ok();
+        }
+        return false;
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = target;
+        false
+    }
 }
 
 /// Runs `exe` as administrator and waits for it: not supported here.
@@ -260,9 +279,15 @@ pub(crate) fn shutting_down() -> bool {
 
 // ─── Drives: no drive letters here, and nothing is known about the disks
 
-/// Whether the drive at `root` is a spinning disk: not known here, so not.
-pub(crate) fn drive_seeks(_root: &Path) -> bool {
-    false
+/// Whether the drive at `root` is a spinning disk.
+pub(crate) fn drive_seeks(root: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    return super::linux::drive_seeks(root);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = root;
+        false
+    }
 }
 
 /// The device behind drive letter `letter`: no drive letters here.
@@ -270,19 +295,31 @@ pub(crate) fn dos_device(_letter: char) -> Option<String> {
     None
 }
 
-/// The fixed drives' roots: no drive letters here.
+/// The fixed drives' roots for whole-computer search.
 pub(crate) fn fixed_drive_roots() -> Vec<PathBuf> {
+    #[cfg(target_os = "linux")]
+    return super::linux::fixed_drive_roots();
+    #[cfg(not(target_os = "linux"))]
     Vec::new()
 }
 
-/// The network drives' roots: no drive letters here.
+/// The network drives' roots.
 pub(crate) fn network_drive_roots() -> Vec<PathBuf> {
+    #[cfg(target_os = "linux")]
+    return super::linux::network_drive_roots();
+    #[cfg(not(target_os = "linux"))]
     Vec::new()
 }
 
-/// Whether `path` is on the network: not told here, so not.
-pub(crate) fn is_network_path(_path: &Path) -> bool {
-    false
+/// Whether `path` is on the network.
+pub(crate) fn is_network_path(path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    return super::linux::is_network_path(path);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 /// The room left on the drive holding `dir`: not known here.
@@ -366,12 +403,79 @@ pub(crate) fn drop_allows(_effect: DropEffect) -> bool {
     true
 }
 
+#[cfg(test)]
+thread_local! {
+    static SHOWN_DROP_EFFECT: std::cell::Cell<Option<Option<DropEffect>>> =
+        const { std::cell::Cell::new(None) };
+    static RIGHT_BUTTON_DROP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Shows what a drop where the cursor is would do: the cursor is the system's here.
-pub(crate) fn show_drop_effect(_effect: Option<DropEffect>) {}
+pub(crate) fn show_drop_effect(effect: Option<DropEffect>) {
+    #[cfg(test)]
+    SHOWN_DROP_EFFECT.with(|cell| cell.set(Some(effect)));
+    let _ = effect;
+}
+
+/// Tests: takes the last effect [`show_drop_effect`] was asked to show.
+#[cfg(test)]
+pub(crate) fn take_shown_drop_effect() -> Option<Option<DropEffect>> {
+    SHOWN_DROP_EFFECT.with(|cell| cell.take())
+}
 
 /// Whether the drag from another program is made with the right button: not told here.
 pub(crate) fn dropped_with_right_button() -> bool {
+    #[cfg(test)]
+    return RIGHT_BUTTON_DROP.with(std::cell::Cell::get);
+    #[cfg(not(test))]
     false
+}
+
+/// Tests: pretends the drag from another program is made with the right button.
+#[cfg(test)]
+pub(crate) fn set_right_button_drop(right: bool) {
+    RIGHT_BUTTON_DROP.with(|cell| cell.set(right));
+}
+
+/// Tests: sets a file's access and modification times to `when`.
+#[cfg(test)]
+pub(crate) fn set_file_times(path: &Path, when: SystemTime) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let dur = when.duration_since(UNIX_EPOCH).unwrap_or_default();
+        let spec = libc::timespec {
+            tv_sec: libc::time_t::try_from(dur.as_secs()).unwrap_or(0),
+            tv_nsec: libc::c_long::from(dur.subsec_nanos()),
+        };
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        let times = [spec, spec];
+        // SAFETY: `c` is NUL-terminated and `times` points to two valid `timespec` structs.
+        if unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), times.as_ptr(), 0) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        return Ok(());
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, when);
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Tests: the account's folder label, or the localized fallback for a drive root.
+#[cfg(test)]
+pub(crate) fn profile_label(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let trimmed = text.trim_end_matches(['/', '\\']);
+    if let Some((_, tail)) = trimmed.rsplit_once(['/', '\\'])
+        && !tail.is_empty()
+        && !tail.ends_with(':')
+    {
+        return tail.to_owned();
+    }
+    rust_i18n::t!("place.profile").into_owned()
 }
 
 /// Runs `f` as the system's file operations need: nothing needs a thread of its own here, so it
@@ -462,18 +566,26 @@ pub(crate) fn attach_parent_console() -> bool {
 /// Ends a helper process with Arke: not arranged here.
 pub(crate) fn end_with_arke(_child: &Child) {}
 
-/// This process's memory use: not read here.
+/// This process's memory use.
 pub(crate) fn memory_use() -> Option<(u64, u64, u64, u64)> {
+    #[cfg(target_os = "linux")]
+    return super::linux::memory_use();
+    #[cfg(not(target_os = "linux"))]
     None
 }
 
 /// Calls `handler` when a crash is about to end the process: not hooked here.
 pub(crate) fn on_crash(_handler: fn(u32, usize, &str)) {}
 
-/// Whether the process `pid` still runs: not told here, so it counts as running and nothing of
-/// it is cleaned up.
-pub(crate) fn process_running(_pid: u32) -> bool {
-    true
+/// Whether the process `pid` still runs.
+pub(crate) fn process_running(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    return super::linux::process_running(pid);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        true
+    }
 }
 
 /// Lowers or restores the whole process's priority in the background: left as it is here.
@@ -484,8 +596,13 @@ pub(crate) fn set_thread_background_priority() -> Result<(), impl std::fmt::Disp
     Err::<(), _>(PlatformError::Unsupported)
 }
 
-/// Waits for the process `pid` to end: not told here, so it returns at once.
-pub(crate) fn wait_for_process(_pid: u32, _timeout: Duration) {}
+/// Waits for the process `pid` to end.
+pub(crate) fn wait_for_process(pid: u32, timeout: Duration) {
+    #[cfg(target_os = "linux")]
+    super::linux::wait_for_process(pid, timeout);
+    #[cfg(not(target_os = "linux"))]
+    let _ = (pid, timeout);
+}
 
 /// `command` starts without any console: consoles aren't the system's here, it is left as it is.
 pub(crate) fn without_any_console(command: &mut Command) -> &mut Command {
@@ -615,42 +732,56 @@ pub(crate) fn close_shared_handle(_handle: u64) {}
 /// A finer timer for the video host: left as it is here.
 pub(crate) fn precise_video_timer() {}
 
-// ─── Arke's own pipe: no resident Arke here, so every launch runs on its own
+// ─── Arke's own socket: resident mode on Linux, stand-ins elsewhere
 
-/// Holding it makes this process the resident Arke: never held here, so there is no value of
-/// this type.
+#[cfg(target_os = "linux")]
+pub(crate) use super::linux::ipc::{
+    Listener, ask, listen, quit_resident_of, resident_exists, send, serve,
+};
+#[cfg(target_os = "linux")]
+pub(crate) use super::linux::process_exe;
+
+#[cfg(not(target_os = "linux"))]
+/// Holding it makes this process the resident Arke: never held here.
 pub(crate) enum Listener {}
 
+#[cfg(not(target_os = "linux"))]
 /// Asks the resident Arke an integration API request: there is none.
 pub(crate) fn ask(_json: &str, _timeout: Duration) -> Asked {
     Asked::NoServer
 }
 
+#[cfg(not(target_os = "linux"))]
 /// Becomes the resident Arke: not here.
 pub(crate) fn listen() -> Option<Listener> {
     None
 }
 
+#[cfg(not(target_os = "linux"))]
 /// The program the process `pid` runs: not read here.
 pub(crate) fn process_exe(_pid: u32) -> Option<PathBuf> {
     None
 }
 
+#[cfg(not(target_os = "linux"))]
 /// Asks the resident Arke running `exe` to quit: there is none.
 pub(crate) fn quit_resident_of(_exe: &Path, _timeout: Duration) -> Quit {
     Quit::Gone
 }
 
+#[cfg(not(target_os = "linux"))]
 /// Whether a resident Arke runs: never here.
 pub(crate) fn resident_exists() -> bool {
     false
 }
 
+#[cfg(not(target_os = "linux"))]
 /// Hands a request to the resident Arke: there is none.
 pub(crate) fn send(_req: &Request, _timeout: Duration) -> SendOutcome {
     SendOutcome::NoServer
 }
 
+#[cfg(not(target_os = "linux"))]
 /// Serves requests as the resident Arke: no listener exists here to serve with.
 pub(crate) fn serve<R: Into<Reply>>(
     listener: Listener,
@@ -682,8 +813,11 @@ pub(crate) fn raw_command_line() -> String {
 
 // ─── Drives coming and going, the jump list, file types
 
-/// Drives and devices coming and going: not watched here, so the channel is closed at once.
+/// Drives and devices coming and going.
 pub(crate) fn watch_drives() -> flume::Receiver<DriveEvent> {
+    #[cfg(target_os = "linux")]
+    return super::linux::watch_drives();
+    #[cfg(not(target_os = "linux"))]
     flume::unbounded::<DriveEvent>().1
 }
 

@@ -47,6 +47,10 @@ pub(crate) use super::windows::openinfolder::{
 // Programs running as administrator, which the per-user registration doesn't reach (Windows: Arke's
 // COM class registered machine-wide with administrator approval, #451): what Settings shows about
 // it, and asking for approval again.
+#[cfg(all(not(windows), test))]
+pub(crate) use super::unported::takeover::{
+    AdminProgramsJob, AdminProgramsStatus, set_admin_programs_for_test,
+};
 #[cfg(not(windows))]
 pub(crate) use super::unported::takeover::{admin_programs_status, fix_admin_programs};
 #[cfg(all(windows, test))]

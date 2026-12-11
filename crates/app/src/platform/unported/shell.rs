@@ -1,21 +1,60 @@
-//! [`Shell`] where Arke isn't ported: no places, system menus, icons or clipboard, and every
-//! action the user asks for fails as unsupported. What the trait answers by default (most of
-//! it: nothing found, or unsupported) stays as it is.
+//! [`Shell`] implementation for non-Windows targets: wired to the full Linux backend on
+//! `target_os = "linux"`, with honest neutral stand-ins elsewhere.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::home::RecentFile;
 use crate::shell::{
-    ClipboardFiles, FileOp, OpOutcome, OpProgress, Place, SettledOp, Shell, ShellError, ShellMenu,
-    Undo, WindowRef,
+    ClipboardData, ClipboardFiles, FileDetails, FileOp, NewFill, NewTypes, OpOutcome, OpProgress,
+    Place, RecycledItem, SettledOp, Shell, ShellError, ShellMenu, TypeApp, Undo, VolumeInfo,
+    WindowRef,
 };
 
-/// The operating system's shell, where Arke has none yet.
+/// The operating system's [`Shell`] implementation.
 #[derive(Default)]
 pub(crate) struct SystemShell;
 
 impl Shell for SystemShell {
+    fn file_details(&self, path: &Path) -> FileDetails {
+        #[cfg(target_os = "linux")]
+        return super::linux::file_details(path);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = path;
+            FileDetails::default()
+        }
+    }
+
+    fn quick_access_pinned(&self) -> Option<Vec<PathBuf>> {
+        #[cfg(target_os = "linux")]
+        return super::linux::gtk_bookmarks();
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+
+    fn default_app(&self, path: &Path) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        return super::linux::desktop::default_app(path);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = path;
+            None
+        }
+    }
+
+    fn volume_info(&self, root: &Path) -> Option<VolumeInfo> {
+        #[cfg(target_os = "linux")]
+        return super::linux::volume_info(root);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = root;
+            None
+        }
+    }
+
     fn load_places(&self) -> Vec<Place> {
         #[cfg(target_os = "linux")]
         return super::linux::places();
@@ -33,12 +72,29 @@ impl Shell for SystemShell {
 
     fn open(&self, path: &Path, _sort: Option<arke_core::SortSpec>) -> Result<(), ShellError> {
         #[cfg(target_os = "linux")]
-        return super::linux::spawn("xdg-open", [path.as_os_str()]);
+        {
+            if super::linux::desktop::opens_with_arke(path) {
+                return Err(ShellError::OpensWithArke);
+            }
+            return super::linux::spawn("xdg-open", [path.as_os_str()]);
+        }
         #[cfg(not(target_os = "linux"))]
-        Err(ShellError::Unsupported)
+        {
+            let _ = path;
+            Err(ShellError::Unsupported)
+        }
     }
 
-    /// `$VAR`, `${VAR}` and a leading `~` are expanded; unknown variables stay as written.
+    fn opens_with_arke(&self, path: &Path) -> bool {
+        #[cfg(target_os = "linux")]
+        return super::linux::desktop::opens_with_arke(path);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = path;
+            false
+        }
+    }
+
     fn expand_env(&self, input: &str) -> String {
         #[cfg(target_os = "linux")]
         return super::linux::expand_env(input);
@@ -112,36 +168,113 @@ impl Shell for SystemShell {
         }
     }
 
-    fn set_clipboard_files(&self, _files: &ClipboardFiles) -> Result<u32, ShellError> {
-        Err(ShellError::Unsupported)
+    fn recycle_bin(
+        &self,
+        found: &mut dyn FnMut(Vec<RecycledItem>) -> bool,
+    ) -> Result<(), ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::file_ops::recycle_bin(found);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = found;
+            Ok(())
+        }
+    }
+
+    fn recycle_purge(
+        &self,
+        items: &[RecycledItem],
+        progress: &OpProgress,
+    ) -> Result<OpOutcome, ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::file_ops::recycle_purge(items, progress);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (items, progress);
+            Err(ShellError::Unsupported)
+        }
+    }
+
+    fn set_clipboard_files(&self, files: &ClipboardFiles) -> Result<u32, ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::clipboard::set_files(files);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = files;
+            Err(ShellError::Unsupported)
+        }
     }
 
     fn clipboard_files(&self) -> Result<Option<(ClipboardFiles, u32)>, ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::clipboard::get_files();
+        #[cfg(not(target_os = "linux"))]
         Ok(None)
     }
 
-    fn clear_clipboard_if(&self, _seq: u32) {}
+    fn clear_clipboard_if(&self, seq: u32) {
+        #[cfg(target_os = "linux")]
+        super::linux::clipboard::clear_if(seq);
+        #[cfg(not(target_os = "linux"))]
+        let _ = seq;
+    }
 
     fn clipboard_seq(&self) -> u32 {
+        #[cfg(target_os = "linux")]
+        return super::linux::clipboard::seq();
+        #[cfg(not(target_os = "linux"))]
         0
     }
 
     fn clipboard_has_files(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return super::linux::clipboard::has_files();
+        #[cfg(not(target_os = "linux"))]
         false
+    }
+
+    fn clipboard_has_data(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return super::linux::clipboard::has_data();
+        #[cfg(not(target_os = "linux"))]
+        false
+    }
+
+    fn clipboard_data(&self) -> Result<Option<ClipboardData>, ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::clipboard::get_data();
+        #[cfg(not(target_os = "linux"))]
+        Ok(None)
     }
 
     fn is_local_disk(&self, path: &Path) -> bool {
         #[cfg(target_os = "linux")]
         return super::linux::is_local(path);
         #[cfg(not(target_os = "linux"))]
-        false
+        {
+            let _ = path;
+            false
+        }
     }
 
     fn is_fixed_disk(&self, path: &Path) -> bool {
         #[cfg(target_os = "linux")]
+        return super::linux::is_fixed(path);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = path;
+            false
+        }
+    }
+
+    fn has_recycle_bin(&self, path: &Path) -> bool {
+        #[cfg(target_os = "linux")]
         return super::linux::is_local(path);
         #[cfg(not(target_os = "linux"))]
-        false
+        {
+            let _ = path;
+            true
+        }
     }
 
     fn file_icon(&self, _path: &Path, _size: u32) -> Option<arke_core::thumbs::Thumbnail> {
@@ -150,24 +283,58 @@ impl Shell for SystemShell {
 
     fn shell_menu(
         &self,
-        _paths: &[PathBuf],
-        _background: bool,
-        _extended: bool,
+        paths: &[PathBuf],
+        background: bool,
+        extended: bool,
     ) -> Result<ShellMenu, ShellError> {
-        Err(ShellError::Unsupported)
+        #[cfg(target_os = "linux")]
+        return super::linux::desktop::shell_menu(paths, background, extended);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (paths, background, extended);
+            Err(ShellError::Unsupported)
+        }
     }
 
     fn invoke_shell_menu(
         &self,
-        _session: u64,
-        _id: u32,
+        session: u64,
+        id: u32,
         _client_point: (i32, i32),
         _owner: Option<WindowRef>,
     ) -> Result<(), ShellError> {
-        Err(ShellError::Unsupported)
+        #[cfg(target_os = "linux")]
+        return super::linux::desktop::invoke_shell_menu(session, id);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (session, id);
+            Err(ShellError::Unsupported)
+        }
     }
 
-    fn release_shell_menu(&self, _session: u64) {}
+    fn release_shell_menu(&self, session: u64) {
+        #[cfg(target_os = "linux")]
+        super::linux::desktop::release_shell_menu(session);
+        #[cfg(not(target_os = "linux"))]
+        let _ = session;
+    }
+
+    fn new_file_types(&self) -> NewTypes {
+        #[cfg(target_os = "linux")]
+        return super::linux::desktop::new_file_types();
+        #[cfg(not(target_os = "linux"))]
+        NewTypes::default()
+    }
+
+    fn fill_new_file(&self, path: &Path, fill: &NewFill) -> Result<(), ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::desktop::fill_new_file(path, fill);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (path, fill);
+            Err(ShellError::Unsupported)
+        }
+    }
 
     fn undo(&self, undo: &Undo, _owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
         #[cfg(target_os = "linux")]
@@ -196,7 +363,7 @@ impl Shell for SystemShell {
 
     fn set_clipboard_text(&self, text: &str) -> Result<(), ShellError> {
         #[cfg(target_os = "linux")]
-        return super::linux::set_clipboard_text(text);
+        return super::linux::clipboard::set_text(text);
         #[cfg(not(target_os = "linux"))]
         {
             let _ = text;
@@ -204,10 +371,24 @@ impl Shell for SystemShell {
         }
     }
 
-    /// Opens the folder (or the item's folder) with the desktop's file manager.
     fn reveal_in_explorer(&self, path: &Path, select: bool) -> Result<(), ShellError> {
         #[cfg(target_os = "linux")]
         {
+            let arke_is_default = super::linux::desktop::default_desktop_id("inode/directory")
+                .is_some_and(|id| id.eq_ignore_ascii_case("arke.desktop"));
+            if arke_is_default && let Ok(exe) = std::env::current_exe() {
+                let target = if select {
+                    path
+                } else if path.is_file() {
+                    path.parent().unwrap_or(path)
+                } else {
+                    path
+                };
+                return super::linux::spawn(
+                    &exe.to_string_lossy(),
+                    [OsStr::new("--new-window"), target.as_os_str()],
+                );
+            }
             let dir = if select || path.is_file() {
                 path.parent().unwrap_or(path)
             } else {
@@ -222,19 +403,151 @@ impl Shell for SystemShell {
         }
     }
 
+    fn create_shortcuts(
+        &self,
+        sources: &[PathBuf],
+        dest: &Path,
+    ) -> Result<Vec<PathBuf>, ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::create_shortcuts(sources, dest);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (sources, dest);
+            Err(ShellError::Unsupported)
+        }
+    }
+
+    fn recent_files(&self, limit: usize) -> Vec<RecentFile> {
+        #[cfg(target_os = "linux")]
+        return super::linux::recent_files(limit);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = limit;
+            Vec::new()
+        }
+    }
+
+    fn remove_recent_file(&self, path: &Path) -> Result<(), ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::remove_recent_file(path);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = path;
+            Err(ShellError::Unsupported)
+        }
+    }
+
+    fn is_ejectable(&self, root: &Path) -> bool {
+        #[cfg(target_os = "linux")]
+        return super::linux::is_ejectable(root);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = root;
+            false
+        }
+    }
+
+    fn eject_drive(&self, root: &Path) -> Result<(), ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::eject_drive(root);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = root;
+            Err(ShellError::Unsupported)
+        }
+    }
+
+    fn type_apps(&self, path: &Path, icon_px: u32) -> Vec<TypeApp> {
+        #[cfg(target_os = "linux")]
+        return super::linux::desktop::type_apps(path, icon_px);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (path, icon_px);
+            Vec::new()
+        }
+    }
+
+    fn open_with_type_app(&self, path: &Path, id: &str) -> Result<bool, ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::desktop::open_with_type_app(path, id);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (path, id);
+            Err(ShellError::Unsupported)
+        }
+    }
+
     #[cfg(target_os = "linux")]
     fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
         super::linux::open_terminal(dir)
     }
 
-    /// No ANSI code page here: the bytes are read as UTF-8.
+    fn run_in(&self, command_line: &str, dir: &Path) -> Result<(), ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::run_in(command_line, dir);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (command_line, dir);
+            Err(ShellError::Unsupported)
+        }
+    }
+
+    fn run_program(&self, program: &Path, args: &OsStr) -> Result<(), ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::run_program(program, args);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (program, args);
+            Err(ShellError::Unsupported)
+        }
+    }
+
+    fn run_with_files(&self, program: &Path, files: &[PathBuf]) -> Result<(), ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::run_with_files(program, files);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (program, files);
+            Err(ShellError::Unsupported)
+        }
+    }
+
+    fn solid_state(&self, path: &Path) -> bool {
+        #[cfg(target_os = "linux")]
+        return super::linux::solid_state(path);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = path;
+            false
+        }
+    }
+
+    fn set_autostart(&self, on: bool) -> Result<(), ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::takeover::set_autostart(on);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = on;
+            Ok(())
+        }
+    }
+
+    fn set_start_menu(&self, on: bool) -> Result<(), ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::takeover::set_start_menu(on);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = on;
+            Ok(())
+        }
+    }
+
     fn decode_ansi(&self, bytes: &[u8]) -> String {
         String::from_utf8_lossy(bytes).into_owned()
     }
 }
 
-/// `time` as `YYYY-MM-DD HH:MM` in UTC (the local time zone isn't read here, as in
-/// `sys::clock`); empty before 1970.
+/// `time` as `YYYY-MM-DD HH:MM` in UTC; empty before 1970.
 #[cfg_attr(
     target_os = "linux",
     expect(dead_code, reason = "Linux reads the local time zone")

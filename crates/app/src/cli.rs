@@ -90,12 +90,20 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
             }
             Some("--bench-out") => args.bench_out = it.next().map(PathBuf::from),
             Some("--no-resident") => args.resident = false,
-            Some("--quit") => args.quit = true,
-            Some("--background") => args.background = true,
+            Some("--quit" | "-q") => args.quit = true,
+            Some("--background" | "--daemon" | "--gapplication-service") => args.background = true,
             // Win+E's registration (platform/windows/folder_handler.rs). It used to open Home; now
             // Win+E starts like Arke itself, last tabs included (#73). The name stays: it is in the
             // registry.
             Some("--home") => {}
+            Some("trash://" | "trash:///") => {
+                args.path = None;
+                args.page = Some(Page::RecycleBin);
+            }
+            Some("computer://" | "computer:///") => {
+                args.path = None;
+                args.page = Some(Page::Home);
+            }
             Some("--restore-explorer") => args.restore_explorer = true,
             Some(NEW_WINDOW_ARG) => args.new_window = true,
             // Text to search for; a missing or empty one is ignored.
@@ -148,11 +156,36 @@ fn path_arg(arg: &std::ffi::OsStr) -> PathBuf {
     PathBuf::from(platform::sys::os_string_from_wide(&units))
 }
 
-/// A folder argument: other systems pass arguments whole, with no quoting rules to undo, and its
-/// bytes stay as they are.
+/// A folder argument: other systems pass arguments whole, or as `file://` URIs from `.desktop`
+/// `%U` launchers, with no Windows quoting rules to undo.
 #[cfg(not(windows))]
 fn path_arg(arg: &std::ffi::OsStr) -> PathBuf {
+    if let Some(text) = arg.to_str()
+        && let Some(uri_path) = file_uri_path(text)
+    {
+        return uri_path;
+    }
     PathBuf::from(arg)
+}
+
+/// Decodes a local `file:///...` or `file://localhost/...` URI into a [`PathBuf`].
+#[cfg(not(windows))]
+pub(crate) fn file_uri_path(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    let encoded = rest
+        .strip_prefix("localhost/")
+        .map(|p| format!("/{p}"))
+        .or_else(|| rest.starts_with('/').then(|| rest.to_owned()))?;
+    let bytes: Vec<u8> = percent_encoding::percent_decode_str(&encoded).collect();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Some(PathBuf::from(std::ffi::OsStr::from_bytes(&bytes)))
+    }
+    #[cfg(not(unix))]
+    {
+        String::from_utf8(bytes).ok().map(PathBuf::from)
+    }
 }
 
 impl Args {
@@ -205,6 +238,7 @@ mod arg_tests {
         assert_eq!(kept, wide, "the folder argument is read as it is");
     }
 
+    #[cfg(windows)]
     #[test]
     fn the_shells_drive_root_argument_gets_its_backslash_back() {
         // `"arke.exe" "C:\"` arrives as `C:"`.
@@ -311,5 +345,25 @@ mod arg_tests {
         assert_eq!(args.window_bench(), Some(BenchMode::Scroll));
         assert_eq!(args.path, Some(PathBuf::from(r"C:\big")));
         assert_eq!(parse(&["--bench"]).window_bench(), Some(BenchMode::Startup));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn desktop_uris_and_thunar_flags_parse() {
+        assert_eq!(
+            parse(&["file:///home/fus/My%20Docs/a%23b"]).path,
+            Some(PathBuf::from("/home/fus/My Docs/a#b"))
+        );
+        assert_eq!(
+            parse(&["file://localhost/tmp/test"]).path,
+            Some(PathBuf::from("/tmp/test"))
+        );
+        let trash = parse(&["trash:///"]);
+        assert_eq!(trash.page, Some(Page::RecycleBin));
+        assert_eq!(trash.path, None);
+        let comp = parse(&["computer:///"]);
+        assert_eq!(comp.page, Some(Page::Home));
+        assert!(parse(&["--daemon"]).background);
+        assert!(parse(&["-q"]).quit);
     }
 }

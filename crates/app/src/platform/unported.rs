@@ -38,6 +38,14 @@ pub(crate) struct Extraction {
 }
 
 impl VirtualDrop {
+    /// Tests: reads virtual files from a fake data object (unsupported here).
+    #[cfg(test)]
+    pub(crate) fn take(
+        _data: &crate::platform::DropData,
+    ) -> Result<Self, crate::shell::ShellError> {
+        Err(crate::shell::ShellError::Unsupported)
+    }
+
     /// What the files are (a name, or how many), for the progress center.
     pub(crate) fn subject(&self) -> Option<(String, usize)> {
         match *self {}
@@ -118,20 +126,33 @@ pub(crate) mod takeover {
         false
     }
 
-    /// Passes the system's calls on to the resident Arke: none come here, so it returns at once.
-    pub(crate) fn forward_until_idle() {}
-
-    /// Whether `arg` is how the system starts Arke to answer its calls: never here.
-    pub(crate) fn is_server_start_arg(_arg: &str) -> bool {
-        false
+    /// Passes the system's calls on to the resident Arke.
+    pub(crate) fn forward_until_idle() {
+        #[cfg(target_os = "linux")]
+        super::linux::takeover::forward_until_idle();
     }
 
-    /// Answers the system's calls while resident: there are none to register for, so the
-    /// receiver says it didn't work.
+    /// Whether `arg` is how the system starts Arke to answer its calls.
+    pub(crate) fn is_server_start_arg(arg: &str) -> bool {
+        #[cfg(target_os = "linux")]
+        return super::linux::takeover::is_server_start_arg(arg);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = arg;
+            false
+        }
+    }
+
+    /// Answers the system's calls while resident.
     pub(crate) fn serve() -> flume::Receiver<bool> {
-        let (tx, rx) = flume::bounded(1);
-        let _ = tx.send(false);
-        rx
+        #[cfg(target_os = "linux")]
+        return super::linux::takeover::serve();
+        #[cfg(not(target_os = "linux"))]
+        {
+            let (tx, rx) = flume::bounded(1);
+            let _ = tx.send(false);
+            rx
+        }
     }
 
     /// The stand-in window that collects what a "Show in folder" caller selects: never made
@@ -171,33 +192,81 @@ pub(crate) mod takeover {
     }
 
     /// What Settings shows about programs run as administrator: nothing is missing here.
-    pub(crate) fn admin_programs_status(_cx: &App) -> AdminProgramsStatus {
+    pub(crate) fn admin_programs_status(cx: &App) -> AdminProgramsStatus {
+        #[cfg(test)]
+        if let Some(state) = cx.try_global::<TestAdminState>() {
+            return state.status;
+        }
+        let _ = cx;
         AdminProgramsStatus::default()
     }
 
     /// "Fix" for programs run as administrator: never shown here, nothing to do.
-    pub(crate) fn fix_admin_programs(_cx: &mut App) {}
+    pub(crate) fn fix_admin_programs(cx: &mut App) {
+        #[cfg(test)]
+        if let Some(state) = cx.try_global::<TestAdminState>() {
+            let _ = state.jobs.send(AdminProgramsJob::Register);
+        }
+        let _ = cx;
+    }
 
-    /// Who handles folders now, for a bug report: no registration to describe here.
+    /// What the test worker is asked to do.
+    #[cfg(test)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum AdminProgramsJob {
+        /// Register the handler for elevated programs.
+        Register,
+    }
+
+    #[cfg(test)]
+    struct TestAdminState {
+        status: AdminProgramsStatus,
+        jobs: flume::Sender<AdminProgramsJob>,
+    }
+
+    #[cfg(test)]
+    impl gpui::Global for TestAdminState {}
+
+    /// Tests: Settings shows `status`; the jobs "Fix" sends arrive on the receiver.
+    #[cfg(test)]
+    pub(crate) fn set_admin_programs_for_test(
+        status: AdminProgramsStatus,
+        cx: &mut App,
+    ) -> flume::Receiver<AdminProgramsJob> {
+        let (jobs, rx) = flume::unbounded();
+        cx.set_global(TestAdminState { status, jobs });
+        rx
+    }
+
+    /// Who handles folders now, for a bug report.
     pub(crate) fn describe_registration() -> Vec<String> {
+        #[cfg(target_os = "linux")]
+        return super::linux::takeover::describe_registration();
+        #[cfg(not(target_os = "linux"))]
         Vec::new()
     }
 
-    /// Keeps the registration in step with the setting: there is none to keep here.
-    pub(crate) fn follow_registration(
-        _store: &Entity<SettingsStore>,
-        _resident: bool,
-        _cx: &mut App,
-    ) {
+    /// Keeps the registration in step with the setting.
+    pub(crate) fn follow_registration(store: &Entity<SettingsStore>, resident: bool, cx: &mut App) {
+        #[cfg(target_os = "linux")]
+        super::linux::takeover::follow_registration(store, resident, cx);
+        #[cfg(not(target_os = "linux"))]
+        let _ = (store, resident, cx);
     }
 
-    /// `arke --restore-explorer`: nothing was registered here, so nothing is left to undo.
+    /// `arke --restore-explorer`: restores the previous file manager handler.
     pub(crate) fn restore_cli() -> bool {
+        #[cfg(target_os = "linux")]
+        return super::linux::takeover::restore_cli();
+        #[cfg(not(target_os = "linux"))]
         true
     }
 
-    /// Whether this process may change how the system opens folders: there is nothing to change.
+    /// Whether this process may change how the system opens folders.
     pub(crate) fn registration_allowed() -> bool {
+        #[cfg(target_os = "linux")]
+        return super::linux::takeover::registration_allowed();
+        #[cfg(not(target_os = "linux"))]
         false
     }
 }
