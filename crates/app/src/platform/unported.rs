@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::platform::error::PlatformError;
 use crate::platform::types::OpProgress;
 
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
 pub(crate) mod shell;
 pub(crate) mod sys;
 

@@ -373,6 +373,9 @@ pub enum Undo {
     PutBack(Vec<PutBack>),
     /// Items the operation created (copies, new folders and files): recycled, so still recoverable.
     Remove(Vec<PathBuf>),
+    /// Several undo steps for one operation, run in order (for example, remove the replacement
+    /// before restoring the item it displaced).
+    Sequence(Vec<Undo>),
 }
 
 /// One item to put back (see [`Undo::PutBack`]).
@@ -388,15 +391,16 @@ pub struct PutBack {
 
 impl Undo {
     /// Whether the undo touches no item.
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
     /// Number of items the undo touches.
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         match self {
             Self::PutBack(items) => items.len(),
             Self::Remove(paths) => paths.len(),
+            Self::Sequence(steps) => steps.iter().map(Self::len).sum(),
         }
     }
 
@@ -405,6 +409,7 @@ impl Undo {
         match self {
             Self::PutBack(items) => items.first().map(|i| i.parent.as_path()),
             Self::Remove(paths) => paths.first().and_then(|p| p.parent()),
+            Self::Sequence(steps) => steps.iter().find_map(Self::target_dir),
         }
     }
 
@@ -417,6 +422,7 @@ impl Undo {
                 .flat_map(|item| [PathBuf::from(&item.now), item.parent.join(&item.name)])
                 .collect(),
             Self::Remove(paths) => paths.clone(),
+            Self::Sequence(steps) => steps.iter().flat_map(Self::touched).collect(),
         }
     }
 }

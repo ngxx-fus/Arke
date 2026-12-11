@@ -17,33 +17,99 @@ pub(crate) struct SystemShell;
 
 impl Shell for SystemShell {
     fn load_places(&self) -> Vec<Place> {
+        #[cfg(target_os = "linux")]
+        return super::linux::places();
+        #[cfg(not(target_os = "linux"))]
         Vec::new()
     }
 
-    fn open(&self, _path: &Path, _sort: Option<arke_core::SortSpec>) -> Result<(), ShellError> {
+    #[cfg(target_os = "linux")]
+    fn disk_spaces(&self, roots: &[PathBuf]) -> Vec<(PathBuf, (u64, u64))> {
+        roots
+            .iter()
+            .filter_map(|r| super::linux::space(r).map(|s| (r.clone(), s)))
+            .collect()
+    }
+
+    fn open(&self, path: &Path, _sort: Option<arke_core::SortSpec>) -> Result<(), ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::spawn("xdg-open", [path.as_os_str()]);
+        #[cfg(not(target_os = "linux"))]
         Err(ShellError::Unsupported)
     }
 
-    /// Environment variables aren't expanded here: the text stays as written.
+    /// `$VAR`, `${VAR}` and a leading `~` are expanded; unknown variables stay as written.
     fn expand_env(&self, input: &str) -> String {
+        #[cfg(target_os = "linux")]
+        return super::linux::expand_env(input);
+        #[cfg(not(target_os = "linux"))]
         input.to_owned()
     }
 
     fn format_time(&self, time: SystemTime) -> String {
+        #[cfg(target_os = "linux")]
+        return super::linux::local_text(time);
+        #[cfg(not(target_os = "linux"))]
         utc_text(time)
     }
 
-    fn file_op(&self, _op: &FileOp, _owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
-        Err(ShellError::Unsupported)
+    #[cfg(target_os = "linux")]
+    fn local_parts(&self, time: SystemTime) -> Option<[u16; 6]> {
+        super::linux::local_parts(time)
+    }
+
+    fn file_op(&self, op: &FileOp, _owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::file_ops::perform(op, &Arc::new(OpProgress::default())).0;
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = op;
+            Err(ShellError::Unsupported)
+        }
+    }
+
+    fn file_op_undoable(
+        &self,
+        op: &FileOp,
+        _owner: Option<WindowRef>,
+    ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
+        #[cfg(target_os = "linux")]
+        return super::linux::file_ops::perform(op, &Arc::new(OpProgress::default()));
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = op;
+            (Err(ShellError::Unsupported), None)
+        }
+    }
+
+    fn file_op_tracked(
+        &self,
+        op: &FileOp,
+        _owner: Option<WindowRef>,
+        progress: &Arc<OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
+        #[cfg(target_os = "linux")]
+        return super::linux::file_ops::perform(op, progress);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (op, progress);
+            (Err(ShellError::Unsupported), None)
+        }
     }
 
     fn file_op_settled(
         &self,
-        _op: &SettledOp,
+        op: &SettledOp,
         _owner: Option<WindowRef>,
-        _progress: &Arc<OpProgress>,
+        progress: &Arc<OpProgress>,
     ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
-        (Err(ShellError::Unsupported), None)
+        #[cfg(target_os = "linux")]
+        return super::linux::file_ops::perform_settled(op, progress);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (op, progress);
+            (Err(ShellError::Unsupported), None)
+        }
     }
 
     fn set_clipboard_files(&self, _files: &ClipboardFiles) -> Result<u32, ShellError> {
@@ -64,13 +130,17 @@ impl Shell for SystemShell {
         false
     }
 
-    /// Not told here, so no path counts as a local disk (the cautious answer).
-    fn is_local_disk(&self, _path: &Path) -> bool {
+    fn is_local_disk(&self, path: &Path) -> bool {
+        #[cfg(target_os = "linux")]
+        return super::linux::is_local(path);
+        #[cfg(not(target_os = "linux"))]
         false
     }
 
-    /// Not told here, so no path counts as a fixed disk (the cautious answer).
-    fn is_fixed_disk(&self, _path: &Path) -> bool {
+    fn is_fixed_disk(&self, path: &Path) -> bool {
+        #[cfg(target_os = "linux")]
+        return super::linux::is_local(path);
+        #[cfg(not(target_os = "linux"))]
         false
     }
 
@@ -99,12 +169,62 @@ impl Shell for SystemShell {
 
     fn release_shell_menu(&self, _session: u64) {}
 
-    fn set_clipboard_text(&self, _text: &str) -> Result<(), ShellError> {
-        Err(ShellError::Unsupported)
+    fn undo(&self, undo: &Undo, _owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::file_ops::undo(undo, &Arc::new(OpProgress::default()));
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = undo;
+            Err(ShellError::Unsupported)
+        }
     }
 
-    fn reveal_in_explorer(&self, _path: &Path, _select: bool) -> Result<(), ShellError> {
-        Err(ShellError::Unsupported)
+    fn undo_tracked(
+        &self,
+        undo: &Undo,
+        _owner: Option<WindowRef>,
+        progress: &Arc<OpProgress>,
+    ) -> Result<OpOutcome, ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::file_ops::undo(undo, progress);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (undo, progress);
+            Err(ShellError::Unsupported)
+        }
+    }
+
+    fn set_clipboard_text(&self, text: &str) -> Result<(), ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::set_clipboard_text(text);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = text;
+            Err(ShellError::Unsupported)
+        }
+    }
+
+    /// Opens the folder (or the item's folder) with the desktop's file manager.
+    fn reveal_in_explorer(&self, path: &Path, select: bool) -> Result<(), ShellError> {
+        #[cfg(target_os = "linux")]
+        {
+            let dir = if select || path.is_file() {
+                path.parent().unwrap_or(path)
+            } else {
+                path
+            };
+            return super::linux::spawn("xdg-open", [dir.as_os_str()]);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (path, select);
+            Err(ShellError::Unsupported)
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
+        super::linux::open_terminal(dir)
     }
 
     /// No ANSI code page here: the bytes are read as UTF-8.
@@ -115,6 +235,10 @@ impl Shell for SystemShell {
 
 /// `time` as `YYYY-MM-DD HH:MM` in UTC (the local time zone isn't read here, as in
 /// `sys::clock`); empty before 1970.
+#[cfg_attr(
+    target_os = "linux",
+    expect(dead_code, reason = "Linux reads the local time zone")
+)]
 fn utc_text(time: SystemTime) -> String {
     let Some(secs) = time
         .duration_since(UNIX_EPOCH)

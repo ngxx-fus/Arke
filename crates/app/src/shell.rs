@@ -612,10 +612,21 @@ pub(crate) enum KnownFolder {
 /// (a move or recycle cancelled halfway redoes only the items it reached). `None` for operations
 /// that can't be redone (permanent delete).
 pub(crate) fn redo_of(op: &FileOp, undo: &Undo) -> Option<FileOp> {
-    let done: Vec<PathBuf> = match undo {
-        Undo::PutBack(items) => items.iter().map(|i| i.parent.join(&i.name)).collect(),
-        Undo::Remove(_) => Vec::new(),
-    };
+    fn done_paths(undo: &Undo) -> Vec<PathBuf> {
+        match undo {
+            Undo::PutBack(items) => items.iter().map(|i| i.parent.join(&i.name)).collect(),
+            Undo::Remove(_) => Vec::new(),
+            Undo::Sequence(steps) => steps.iter().flat_map(done_paths).collect(),
+        }
+    }
+    fn created_paths(undo: &Undo) -> Vec<PathBuf> {
+        match undo {
+            Undo::Remove(paths) => paths.clone(),
+            Undo::PutBack(_) => Vec::new(),
+            Undo::Sequence(steps) => steps.iter().flat_map(created_paths).collect(),
+        }
+    }
+    let done = done_paths(undo);
     let reached = |sources: &[PathBuf]| -> Vec<PathBuf> {
         let kept: Vec<PathBuf> = sources
             .iter()
@@ -654,10 +665,9 @@ pub(crate) fn redo_of(op: &FileOp, undo: &Undo) -> Option<FileOp> {
         // A copy cancelled halfway: copy again the sources whose copies were made (same name),
         // or all of them when the copies were renamed ("x - Copy").
         FileOp::Copy { sources, dest } => {
-            let made: Vec<&std::ffi::OsStr> = match undo {
-                Undo::Remove(paths) => paths.iter().filter_map(|p| p.file_name()).collect(),
-                Undo::PutBack(_) => Vec::new(),
-            };
+            let created = created_paths(undo);
+            let made: Vec<&std::ffi::OsStr> =
+                created.iter().filter_map(|p| p.file_name()).collect();
             let kept: Vec<PathBuf> = sources
                 .iter()
                 .filter(|s| s.file_name().is_some_and(|n| made.contains(&n)))

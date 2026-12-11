@@ -37,7 +37,7 @@ arke-ui = { path = "crates/ui" }
 # (0.3.14 = zed@f126950). The API changes between snapshots, so the version is pinned.
 # Equivalent git source: `git = "https://github.com/zed-industries/zed", rev = "f126950"`.
 gpui = { package = "gpui-pre", version = "=0.3.14" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["wayland", "x11"] }
 # Its Windows platform (patched, see `[patch.crates-io]`): Arke takes dropped virtual files from it
 gpui_windows = { package = "gpui-pre-windows", version = "=0.3.14" }
 

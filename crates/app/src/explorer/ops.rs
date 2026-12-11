@@ -665,11 +665,8 @@ impl JobEnv {
             Err(ShellError::Items { failed }) => lossy_rerun(&settled, failed).map(Box::new),
             _ => None,
         };
-        let created = match &undo {
-            Some(Undo::Remove(created)) => created.as_slice(),
-            _ => &[],
-        };
-        let names = landed(&settled, created);
+        let created = undo.as_ref().map(created_by_undo).unwrap_or_default();
+        let names = landed(&settled, &created);
         (result, undo, false, Some(names), lossy)
     }
 
@@ -687,8 +684,9 @@ impl JobEnv {
             && !remote
             && matches!(settled.op, FileOp::Copy { .. })
             && matches!(result, Ok(OpOutcome::Done))
-            && let Some(Undo::Remove(created)) = undo
-            && let Err(failed) = verify_copies(settled_copies(settled, created), progress)
+            && let Some(undo) = undo
+            && let Err(failed) =
+                verify_copies(settled_copies(settled, &created_by_undo(undo)), progress)
         {
             return Err(failed);
         }
@@ -840,18 +838,29 @@ fn move_virtual_drop(
     follow.handed_off = handed_off;
     // Undone like a copy: what arrived is removed (to the Recycle Bin), not put back in the
     // temp folder.
-    follow.undo = undo.map(|undo| match undo {
+    follow.undo = undo.map(undo_for_virtual_drop);
+    match (result, extracted.failed) {
+        (Ok(OpOutcome::Done), Some(failed)) => Err(failed.into()),
+        (result, _) => result,
+    }
+}
+
+fn undo_for_virtual_drop(undo: Undo) -> Undo {
+    match undo {
         Undo::PutBack(items) => Undo::Remove(
             items
                 .into_iter()
                 .map(|item| PathBuf::from(item.now))
                 .collect(),
         ),
-        removed @ Undo::Remove(_) => removed,
-    });
-    match (result, extracted.failed) {
-        (Ok(OpOutcome::Done), Some(failed)) => Err(failed.into()),
-        (result, _) => result,
+        Undo::Remove(paths) => Undo::Remove(paths),
+        Undo::Sequence(mut steps) => {
+            if !steps.is_empty() {
+                let first = steps.remove(0);
+                steps.insert(0, undo_for_virtual_drop(first));
+            }
+            Undo::Sequence(steps)
+        }
     }
 }
 
@@ -2685,6 +2694,7 @@ impl Explorer {
         let select: Vec<Arc<str>> = match &entry.undo {
             Undo::PutBack(items) => items.iter().map(|i| Arc::from(i.name.as_str())).collect(),
             Undo::Remove(_) => Vec::new(),
+            Undo::Sequence(steps) => steps.iter().flat_map(put_back_names).collect(),
         };
         let follow = OpFollowUp {
             dest: entry.undo.target_dir().map(Path::to_path_buf),
@@ -3276,14 +3286,37 @@ fn split_by_recycle_bin(
 
 /// First name and item count of an undo, for the progress center title.
 fn undo_subject(undo: &Undo) -> Option<(String, usize)> {
-    let first = match undo {
-        Undo::PutBack(items) => items.first().map(|i| i.name.clone()),
-        Undo::Remove(paths) => paths
-            .first()
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned()),
-    }?;
+    fn first_name(undo: &Undo) -> Option<String> {
+        match undo {
+            Undo::PutBack(items) => items.first().map(|i| i.name.clone()),
+            Undo::Remove(paths) => paths
+                .first()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned()),
+            Undo::Sequence(steps) => steps.iter().find_map(first_name),
+        }
+    }
+    let first = first_name(undo)?;
     Some((first, undo.len()))
+}
+
+fn created_by_undo(undo: &Undo) -> Vec<PathBuf> {
+    match undo {
+        Undo::Remove(paths) => paths.clone(),
+        Undo::PutBack(_) => Vec::new(),
+        Undo::Sequence(steps) => steps.iter().flat_map(created_by_undo).collect(),
+    }
+}
+
+fn put_back_names(undo: &Undo) -> Vec<Arc<str>> {
+    match undo {
+        Undo::PutBack(items) => items
+            .iter()
+            .map(|item| Arc::from(item.name.as_str()))
+            .collect(),
+        Undo::Remove(_) => Vec::new(),
+        Undo::Sequence(steps) => steps.iter().flat_map(put_back_names).collect(),
+    }
 }
 
 /// The names a rename of several items gives them, for `stem` and their extensions (with the

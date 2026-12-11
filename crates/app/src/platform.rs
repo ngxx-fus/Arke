@@ -20,10 +20,10 @@
 //! User-Agent, translated labels, settings read on demand, GPUI's drag and drop hooks). The
 //! user-facing text for the crate's errors and failures is in `shell.rs`.
 //!
-//! Only Windows is implemented. Modules that exist only there (the uninstaller, the legacy tools)
-//! are declared on Windows alone and call `crate::platform::windows` directly. On other systems
-//! the facades take stand-ins by the same names from `unported.rs`, which find nothing, do
-//! nothing or fail as unsupported, so the app builds there.
+//! Windows is fully implemented; Linux has a limited shell port. Modules that exist only on
+//! Windows (the uninstaller, the legacy tools) are declared there alone and call
+//! `crate::platform::windows` directly. Other platform facades still use stand-ins from
+//! `unported.rs`, which find nothing, do nothing or fail as unsupported.
 
 // Read in the menu host (`shell_host.rs`), which only Windows has.
 #[cfg(windows)]

@@ -43,13 +43,13 @@ pub fn undo_tracked(
         // Undoing a copy recycles the copies: count those like any recycle.
         top: match undo {
             Undo::Remove(paths) => Some(TopItems::new(paths, &[])),
-            Undo::PutBack(_) => None,
+            Undo::PutBack(_) | Undo::Sequence(_) => None,
         },
         // Putting items back asks nothing (`undo_with`): one whose old name is taken now stays
         // where it is, reported, and nothing there is replaced.
         guard: match undo {
             Undo::PutBack(_) => Some(Guard::new(Vec::new())),
-            Undo::Remove(_) => None,
+            Undo::Remove(_) | Undo::Sequence(_) => None,
         },
     }
     .into();
@@ -166,6 +166,15 @@ fn undo_with(
             }
             forget_recycled(items.iter().map(|item| item.now.as_str()));
             with_failures(result, refused)
+        }
+        Undo::Sequence(steps) => {
+            for step in steps {
+                match undo_with(step, owner, silent, sink)? {
+                    OpOutcome::Done => {}
+                    OpOutcome::Cancelled => return Ok(OpOutcome::Cancelled),
+                }
+            }
+            Ok(OpOutcome::Done)
         }
     }
 }

@@ -45,6 +45,10 @@ thiserror.workspace = true
 flate2.workspace = true
 foldhash = "0.2"
 
+# Linux port: local time zone and disk space (localtime_r, statvfs); already in the build
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 # Arke is Windows-only for now; on other targets build.rs stops with a clear message instead of
 # these failing to build (#57).
 [target.'cfg(windows)'.dependencies]

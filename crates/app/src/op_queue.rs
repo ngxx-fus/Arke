@@ -239,6 +239,7 @@ pub(crate) fn undo_paths(undo: &crate::shell::Undo) -> Vec<PathBuf> {
             .flat_map(|i| [PathBuf::from(&i.now), i.parent.clone()])
             .collect(),
         crate::shell::Undo::Remove(paths) => paths.clone(),
+        crate::shell::Undo::Sequence(steps) => steps.iter().flat_map(undo_paths).collect(),
     }
 }
 

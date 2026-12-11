@@ -116,7 +116,10 @@ pub(crate) fn bring_to_front(window: &gpui::Window, explorer_thread: Option<u32>
 
 /// The user profile folder (string handling only).
 pub(crate) fn home_folder() -> PathBuf {
-    std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("C:\\"), PathBuf::from)
+    #[cfg(windows)]
+    return std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("C:\\"), PathBuf::from);
+    #[cfg(not(windows))]
+    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
 pub(crate) fn open_explorer(
@@ -422,6 +425,13 @@ fn open_workspace_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn home_folder_uses_the_home_environment_variable() {
+        let expected = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+        assert_eq!(home_folder(), expected);
+    }
 
     #[test]
     fn folders_from_other_apps_go_to_the_window_used_last() {

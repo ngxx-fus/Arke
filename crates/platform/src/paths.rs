@@ -30,13 +30,30 @@ pub const APP_DIR: &str = "Arke";
 /// `%APPDATA%` itself (the roaming profile), for what lives outside Arke's folder, like the
 /// Start menu shortcuts.
 pub fn roaming_root() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(PathBuf::from)
+    #[cfg(windows)]
+    return std::env::var_os("APPDATA").map(PathBuf::from);
+    // XDG: `$XDG_CONFIG_HOME`, else `~/.config`.
+    #[cfg(not(windows))]
+    return xdg_dir("XDG_CONFIG_HOME", ".config");
+}
+
+/// An XDG base folder: the variable when set to an absolute path, else `$HOME/<fallback>`.
+#[cfg(not(windows))]
+fn xdg_dir(var: &str, fallback: &str) -> Option<PathBuf> {
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback)))
 }
 
 /// `%LOCALAPPDATA%` itself, for what lives outside Arke's folder, like other programs'
 /// install folders.
 pub(crate) fn local_root() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    #[cfg(windows)]
+    return std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    // XDG: `$XDG_DATA_HOME`, else `~/.local/share`.
+    #[cfg(not(windows))]
+    return xdg_dir("XDG_DATA_HOME", ".local/share");
 }
 
 /// The folder next to `arke.exe` that holds everything in portable mode.
