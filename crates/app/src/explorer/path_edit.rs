@@ -176,9 +176,10 @@ impl Explorer {
             self.open_namespace(arg, cx);
             return;
         }
-        let base = self
-            .display_path()
-            .map_or_else(|| PathBuf::from("C:\\"), Path::to_path_buf);
+        let base = self.display_path().map_or_else(
+            || PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" }),
+            Path::to_path_buf,
+        );
         if let Some(target) = arke_core::path::resolve_input(&base, &expanded) {
             // A relative path that starts with no name in this folder may be a Control Panel page
             // typed as Explorer shows it (`Control Panel\Network and Internet`): the shell says,

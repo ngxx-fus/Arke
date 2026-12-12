@@ -18,16 +18,28 @@ pub fn resolve_input(current: &Path, input: &str) -> Option<PathBuf> {
     if let Some(here) = crate::remote::RemoteUrl::from_path(current) {
         return Some(here.join(trimmed).to_path());
     }
-    let mut s = trimmed.replace('/', "\\");
-    // "C:" -> "C:\"; bare "C:" means the drive's current directory, which is surprising.
-    if s.len() == 2 && s.ends_with(':') {
-        s.push('\\');
-    }
-    let p = PathBuf::from(&s);
-    let joined = if p.is_absolute() || s.starts_with("\\\\") {
-        p
-    } else {
-        current.join(p)
+    #[cfg(windows)]
+    let joined = {
+        let mut s = trimmed.replace('/', "\\");
+        // "C:" -> "C:\"; bare "C:" means the drive's current directory, which is surprising.
+        if s.len() == 2 && s.ends_with(':') {
+            s.push('\\');
+        }
+        let p = PathBuf::from(&s);
+        if p.is_absolute() || s.starts_with("\\\\") {
+            p
+        } else {
+            current.join(p)
+        }
+    };
+    #[cfg(not(windows))]
+    let joined = {
+        let p = Path::new(trimmed);
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            current.join(p)
+        }
     };
     Some(normalize(&joined))
 }
@@ -146,11 +158,14 @@ pub fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
                 out.push((label, acc.clone()));
             }
             Component::RootDir => {
-                acc.push("\\");
+                acc.push(comp.as_os_str());
                 if let Some(last) = out.last_mut() {
                     last.1.clone_from(&acc);
                 } else {
-                    out.push(("\\".into(), acc.clone()));
+                    out.push((
+                        comp.as_os_str().to_string_lossy().into_owned(),
+                        acc.clone(),
+                    ));
                 }
             }
             Component::Normal(name) => {
@@ -962,5 +977,42 @@ mod tests {
         for name in ["a.txt", ".gitignore", "console", "x.y"] {
             assert!(!shell_unsafe_name(name), "{name}");
         }
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod unix_tests {
+    use super::*;
+
+    #[test]
+    fn crumbs_use_posix_root() {
+        assert_eq!(
+            breadcrumbs(Path::new("/")),
+            [("/".to_string(), PathBuf::from("/"))]
+        );
+        assert_eq!(
+            breadcrumbs(Path::new("/home/fus/.config/")),
+            [
+                ("/".to_string(), PathBuf::from("/")),
+                ("home".to_string(), PathBuf::from("/home")),
+                ("fus".to_string(), PathBuf::from("/home/fus")),
+                (".config".to_string(), PathBuf::from("/home/fus/.config")),
+            ]
+        );
+    }
+
+    #[test]
+    fn resolve_keeps_posix_slashes() {
+        let cur = Path::new("/home/fus/.config");
+        assert_eq!(
+            resolve_input(cur, "/home/fus"),
+            Some(PathBuf::from("/home/fus"))
+        );
+        assert_eq!(resolve_input(cur, "/"), Some(PathBuf::from("/")));
+        assert_eq!(
+            resolve_input(cur, "../Documents"),
+            Some(PathBuf::from("/home/fus/Documents"))
+        );
+        assert_eq!(resolve_input(cur, "/../.."), Some(PathBuf::from("/")));
     }
 }

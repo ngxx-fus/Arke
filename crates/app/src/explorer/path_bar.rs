@@ -326,15 +326,20 @@ pub(super) fn list_blocking(
 
 /// Split input into the folder to list and the name prefix. `C:\Users\Pu` -> (`C:\Users\`, `Pu`).
 fn split_input(base: &Path, text: &str) -> Option<(PathBuf, String)> {
-    let text = text.trim().trim_matches('"').replace('/', "\\");
+    let text = text.trim().trim_matches('"');
+    #[cfg(windows)]
+    let text = text.replace('/', "\\");
+    #[cfg(not(windows))]
+    let text = text.to_owned();
     if text.is_empty() {
         return None;
     }
     // Drive letter only: list the drive root.
+    #[cfg(windows)]
     if text.len() == 2 && text.ends_with(':') {
         return Some((PathBuf::from(format!("{text}\\")), String::new()));
     }
-    match text.rfind('\\') {
+    match text.rfind(std::path::MAIN_SEPARATOR) {
         Some(i) => {
             let dir = arke_core::path::resolve_input(base, &text[..=i])?;
             Some((dir, text[i + 1..].to_owned()))
@@ -718,9 +723,10 @@ impl Explorer {
     pub(super) fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
         let text = self.path_bar.input.read(cx).text().to_owned();
         let expanded = self.services.shell.expand_env(&text);
-        let base = self
-            .display_path()
-            .map_or_else(|| PathBuf::from("C:\\"), Path::to_path_buf);
+        let base = self.display_path().map_or_else(
+            || PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" }),
+            Path::to_path_buf,
+        );
         let Some((dir, prefix)) = split_input(&base, &expanded) else {
             self.path_bar.suggest.items.clear();
             self.path_bar.suggest.highlighted = None;
@@ -759,15 +765,21 @@ impl Explorer {
         self.path_bar.suggest.chosen()
     }
 
-    /// Tab: complete the selected suggestion (or the first) and append `\` for the next level.
+    /// Tab: complete the selected suggestion (or the first) and append the path separator for the
+    /// next level.
     fn complete_suggestion(&mut self, cx: &mut Context<Self>) {
         let ix = self.path_bar.suggest.highlighted.unwrap_or(0);
         let Some((_, path)) = self.path_bar.suggest.items.get(ix).cloned() else {
             return;
         };
+        let sep = if arke_core::remote::is_remote(&path) {
+            '/'
+        } else {
+            std::path::MAIN_SEPARATOR
+        };
         let mut text = path.display().to_string();
-        if !text.ends_with('\\') {
-            text.push('\\');
+        if !text.ends_with(sep) {
+            text.push(sep);
         }
         // Already completed: Tab moves on instead of repeating it.
         if self.path_bar.input.read(cx).text() == text {
@@ -1905,7 +1917,15 @@ fn chevron_button(
     // A drive root has no name of its own: "C:".
     let name = of.map(|p| {
         p.file_name().map_or_else(
-            || p.to_string_lossy().trim_end_matches('\\').to_owned(),
+            || {
+                let s = p.to_string_lossy();
+                let trimmed = s.trim_end_matches(std::path::MAIN_SEPARATOR);
+                if trimmed.is_empty() {
+                    s.into_owned()
+                } else {
+                    trimmed.to_owned()
+                }
+            },
             |n| n.to_string_lossy().into_owned(),
         )
     });
@@ -2074,6 +2094,7 @@ mod tests {
         assert!(recent_locations(&[]).is_empty());
     }
 
+    #[cfg(windows)]
     #[test]
     fn splits_typed_paths() {
         let base = Path::new(r"C:\home");
@@ -2088,6 +2109,29 @@ mod tests {
         assert_eq!(
             split_input(base, "docs"),
             Some((PathBuf::from(r"C:\home"), "docs".to_owned()))
+        );
+        assert_eq!(split_input(base, "  "), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn splits_typed_posix_paths() {
+        let base = Path::new("/home/fus");
+        assert_eq!(
+            split_input(base, "/home/fus/.con"),
+            Some((PathBuf::from("/home/fus"), ".con".to_owned()))
+        );
+        assert_eq!(
+            split_input(base, "/ho"),
+            Some((PathBuf::from("/"), "ho".to_owned()))
+        );
+        assert_eq!(
+            split_input(base, "/"),
+            Some((PathBuf::from("/"), String::new()))
+        );
+        assert_eq!(
+            split_input(base, "docs"),
+            Some((PathBuf::from("/home/fus"), "docs".to_owned()))
         );
         assert_eq!(split_input(base, "  "), None);
     }
