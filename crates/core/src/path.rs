@@ -162,10 +162,7 @@ pub fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
                 if let Some(last) = out.last_mut() {
                     last.1.clone_from(&acc);
                 } else {
-                    out.push((
-                        comp.as_os_str().to_string_lossy().into_owned(),
-                        acc.clone(),
-                    ));
+                    out.push((comp.as_os_str().to_string_lossy().into_owned(), acc.clone()));
                 }
             }
             Component::Normal(name) => {

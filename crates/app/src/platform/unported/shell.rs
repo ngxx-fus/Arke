@@ -467,6 +467,20 @@ impl Shell for SystemShell {
         }
     }
 
+    fn choose_app(
+        &self,
+        path: &Path,
+        owner: Option<crate::shell::WindowRef>,
+    ) -> Result<(), ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::desktop::choose_app(path, owner);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (path, owner);
+            Err(ShellError::Unsupported)
+        }
+    }
+
     fn type_apps(&self, path: &Path, icon_px: u32) -> Vec<TypeApp> {
         #[cfg(target_os = "linux")]
         return super::linux::desktop::type_apps(path, icon_px);

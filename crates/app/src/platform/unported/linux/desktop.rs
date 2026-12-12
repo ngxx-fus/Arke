@@ -100,6 +100,38 @@ pub(crate) fn opens_with_arke(path: &Path) -> bool {
         .is_some_and(|id| id.eq_ignore_ascii_case(ARKE_DESKTOP_ID))
 }
 
+/// Opens a chooser for the application used to open `path` on Linux.
+pub(crate) fn choose_app(
+    path: &Path,
+    _owner: Option<crate::shell::WindowRef>,
+) -> Result<(), ShellError> {
+    // perl-file-mimeinfo's `mimeopen -a` is the only commonly available command whose explicit
+    // mode asks the user which associated application to use.
+    if Command::new("mimeopen")
+        .arg("-a")
+        .arg(path)
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        return Ok(());
+    }
+
+    // Fall back to the desktop's standard URI opener. It has no way to guarantee a chooser, but
+    // gives a useful native open-app flow rather than silently returning Unsupported.
+    let status = Command::new("xdg-open")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| ShellError::Io(e))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(ShellError::Unsupported)
+    }
+}
+
 /// Lists installed XDG applications associated with `path`'s MIME type for "Open with".
 pub(crate) fn type_apps(path: &Path, icon_px: u32) -> Vec<TypeApp> {
     let Some(mime) = query_mime(path) else {
