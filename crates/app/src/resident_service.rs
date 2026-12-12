@@ -11,20 +11,21 @@ use crate::open_request::{handle_open, handle_search, select_items};
 use crate::{api, instance, settings, update_quiet};
 
 /// Quits when the last window closes, except in `resident` mode with "Keep running in background"
-/// on.
+/// on, unless the user chose to quit on close.
 pub(crate) fn quit_with_last_window(resident: bool, cx: &mut App) {
     cx.on_window_closed(move |cx, _| {
-        let keep = resident
-            && settings::SettingsStore::global(cx)
-                .read(cx)
-                .settings
-                .keep_running;
+        let store = settings::SettingsStore::global(cx).read(cx);
+        let keep = should_keep_running(resident, &store.settings);
         if !keep && cx.windows().is_empty() {
             log::info!("last window closed, not staying in the background: quitting");
             update_quiet::quit(update_quiet::QuitReason::User, cx);
         }
     })
     .detach();
+}
+
+fn should_keep_running(resident: bool, settings: &settings::Settings) -> bool {
+    resident && settings.keep_running && !settings.quit_on_last_window_close
 }
 
 pub(crate) enum HandOff {
@@ -128,4 +129,21 @@ pub(crate) fn start_resident_service(
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quit_on_last_window_close_overrides_keep_running() {
+        let mut settings = settings::Settings::default();
+        assert!(settings.keep_running);
+        assert!(!settings.quit_on_last_window_close);
+        assert!(should_keep_running(true, &settings));
+
+        settings.quit_on_last_window_close = true;
+        assert!(!should_keep_running(true, &settings));
+        assert!(!should_keep_running(false, &settings));
+    }
 }

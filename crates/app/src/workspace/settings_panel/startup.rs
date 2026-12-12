@@ -65,6 +65,21 @@ pub(super) fn keep_running(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Any
     )
 }
 
+pub(super) fn quit_on_last_window_close(
+    p: &Page<'_>,
+    _: &mut Context<SettingsPanel>,
+) -> AnyElement {
+    sub_row_with(
+        t!("settings.quit_on_last_window_close"),
+        Some(t!("settings.quit_on_last_window_close_desc")),
+        switch(
+            "quit-on-last-window-close",
+            p.s.quit_on_last_window_close,
+            |st| st.quit_on_last_window_close = !st.quit_on_last_window_close,
+        ),
+    )
+}
+
 /// Where a new window opens.
 pub(super) fn start_options() -> [(StartLocation, Cow<'static, str>); 4] {
     [

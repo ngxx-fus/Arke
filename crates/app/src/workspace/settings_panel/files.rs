@@ -8,7 +8,7 @@ use gpui::{AnyElement, ClickEvent, Context, Entity, Focusable as _, Window, div,
 use rust_i18n::t;
 
 use super::rows::{card, choice, command_field, set, sub_row, sub_row_with, switch, text_button};
-use super::{Page, SettingsPanel};
+use super::{Browse, Page, SettingsEvent, SettingsPanel};
 use crate::assets::Icon;
 use crate::explorer::drop_policy::DragDefault;
 use crate::settings::{NavScope, Settings, SettingsStore};
@@ -294,8 +294,35 @@ on_off_row!(
 
 /// What the external copy program's empty field shows: its syntax by example (`external.rs`).
 pub(super) const COPY_PLACEHOLDER: &str = "program.exe {op} {sources} {dest}";
+/// The same for the Linux terminal command (`open_terminal`).
+pub(super) const TERMINAL_PLACEHOLDER: &str = "alacritty --working-directory {dir}";
 /// The same for the external preview program.
 pub(super) const PREVIEW_PLACEHOLDER: &str = "program.exe {file}";
+
+/// The terminal program or command template "Open in Terminal" starts on Linux.
+pub(super) fn terminal(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let input = &p.panel.terminal_input;
+    let focused = input.focus_handle(cx).is_focused(p.window);
+    let controls = div()
+        .flex()
+        .items_center()
+        .gap(theme::s_8())
+        .child(command_field((input, focused)))
+        .child(text_button(
+            "terminal-browse",
+            t!("settings.browse"),
+            cx.listener(|_, _: &ClickEvent, _, cx| {
+                cx.emit(SettingsEvent::Browse(Browse::TerminalProgram));
+            }),
+        ))
+        .into_any_element();
+    card(
+        Icon::Terminal,
+        t!("settings.terminal"),
+        Some(t!("settings.terminal_desc")),
+        controls,
+    )
+}
 
 /// The program Space hands an item to instead of Arke's own Quick Look.
 pub(super) fn external_preview(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
@@ -362,10 +389,11 @@ impl SettingsPanel {
     /// The command lines and the download route follow the settings changed elsewhere (a
     /// reset, its undo, an import), while they don't have the keyboard.
     pub(super) fn sync_text_boxes(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (copy, preview, switch, route) = {
+        let (copy, terminal, preview, switch, route) = {
             let s = &SettingsStore::global(cx).read(cx).settings;
             (
                 s.external_copy.clone(),
+                s.terminal.clone(),
                 s.external_preview.clone(),
                 s.external_preview_switch.clone(),
                 s.update_route.clone(),
@@ -373,6 +401,7 @@ impl SettingsPanel {
         };
         for (input, text) in [
             (self.copy_input.clone(), copy),
+            (self.terminal_input.clone(), terminal),
             (self.preview_input.clone(), preview),
             (self.switch_input.clone(), switch),
             (self.route_input.clone(), route),

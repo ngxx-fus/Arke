@@ -161,6 +161,13 @@ impl Render for Workspace {
                 this.open_welcome(false, None, window, cx);
             }))
             .on_key_down(cx.listener(Self::on_key_down))
+            .capture_action(cx.listener(|this, _: &crate::explorer::Escape, _, cx| {
+                #[cfg(target_os = "linux")]
+                if this.portal_picker.is_some() {
+                    cx.stop_propagation();
+                    cx.quit();
+                }
+            }))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusComputerSearch, window, cx| {
                 this.page_key(window, cx, |e, window, cx| e.focus_computer_search(a, window, cx));
             }))
@@ -383,16 +390,23 @@ impl Workspace {
             });
         let mut filters = Vec::new();
         if !picker.request.filters.is_empty() {
-            filters.push(
-                Button::new("portal-filter-all", "All files")
-                    .size(ButtonSize::Small)
-                    .variant(ButtonVariant::Subtle)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.set_portal_filter(None, cx);
-                    }))
-                    .into_div()
-                    .into_any_element(),
-            );
+            if !picker
+                .request
+                .filters
+                .iter()
+                .any(crate::platform::portal::PickerFilter::is_unrestricted)
+            {
+                filters.push(
+                    Button::new("portal-filter-all", "All files")
+                        .size(ButtonSize::Small)
+                        .variant(ButtonVariant::Subtle)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.set_portal_filter(None, cx);
+                        }))
+                        .into_div()
+                        .into_any_element(),
+                );
+            }
             for (index, filter) in picker.request.filters.iter().enumerate() {
                 let selected = picker.filter_index == Some(index);
                 filters.push(

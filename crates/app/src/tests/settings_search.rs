@@ -184,6 +184,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                 "settings.autostart",
                 "settings.tray",
                 "settings.keep_running",
+                "settings.quit_on_last_window_close",
                 "backup.title",
                 "settings.reset_all",
             ],

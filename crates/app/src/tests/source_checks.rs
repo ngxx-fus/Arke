@@ -1123,6 +1123,26 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "workspace/settings_panel/search.rs REVEAL",
         "set by the Settings page's own handlers, which notify it",
     ),
+    (
+        "platform/unported/linux.rs TERMINAL_COMMAND",
+        "configured terminal command line read when spawning a terminal; never drawn",
+    ),
+    (
+        "platform/unported/linux/clipboard.rs STARTED",
+        "whether the X11 clipboard server thread was started; never drawn",
+    ),
+    (
+        "platform/unported/linux/desktop.rs NEXT_SESSION",
+        "context-menu session id counter; never drawn",
+    ),
+    (
+        "platform/unported/linux/desktop.rs SESSIONS",
+        "active Linux shell context-menu sessions; never drawn",
+    ),
+    (
+        "platform/unported/linux/file_ops.rs NEXT_STAGE",
+        "staging file id counter for atomic file operations; never drawn",
+    ),
     ("workspace/tabdrag.rs NEXT", "id counter; never drawn"),
     (
         "workspace/tabghost.rs SHOWN",
@@ -1707,6 +1727,10 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         REACHES,
     ),
     // Stands in for security software that refuses Arke's own copy of a file.
+    (
+        "app/platform/unported.rs set_admin_programs_for_test",
+        SETS_UP,
+    ),
     ("platform/windows/fast_copy.rs refuse_for_test", SETS_UP),
     ("ui/motion.rs force_for_test", SETS_UP),
     ("ui/motion.rs set_playing_for_test", MOTION),

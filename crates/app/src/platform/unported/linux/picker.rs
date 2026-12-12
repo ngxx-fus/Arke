@@ -67,6 +67,7 @@ pub(crate) fn run(request: PickerRequest) -> std::process::ExitCode {
     let open_error_for_app = Arc::clone(&open_error);
     gpui_platform::application()
         .with_assets(Assets)
+        .with_quit_mode(gpui::QuitMode::LastWindowClosed)
         .run(move |cx| {
             crate::platform::sys::sync_ui_settings(cx);
             let services = services(cx);
@@ -94,6 +95,7 @@ pub(crate) fn run(request: PickerRequest) -> std::process::ExitCode {
                     } else {
                         gpui::WindowBackgroundAppearance::Opaque
                     },
+                    app_id: Some("arke-file-picker".to_owned()),
                     ..Default::default()
                 },
                 move |window, cx| {

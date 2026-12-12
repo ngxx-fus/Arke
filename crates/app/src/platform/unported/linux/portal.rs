@@ -31,6 +31,7 @@ const PORTAL_ID: &str = "arke";
 const PORTAL_INTERFACE: &str = "org.freedesktop.impl.portal.FileChooser";
 const PREFERRED_KEY: &str = "org.freedesktop.impl.portal.FileChooser";
 const REGISTRATION_PATH: &str = "xdg-desktop-portal/portals/arke.portal";
+const DBUS_SERVICE_PATH: &str = "dbus-1/services/org.freedesktop.impl.portal.desktop.arke.service";
 const PREVIOUS_PATH: &str = "arke/portal-file-chooser.json";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -63,6 +64,13 @@ pub(crate) struct PickerFilter {
     pub(crate) mime_types: Vec<String>,
 }
 
+impl PickerFilter {
+    pub(crate) fn is_unrestricted(&self) -> bool {
+        (self.patterns.is_empty() && self.mime_types.is_empty())
+            || self.patterns.iter().any(|pattern| pattern == "*")
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct PickerChoice {
     pub(crate) id: String,
@@ -86,10 +94,16 @@ struct PreviousPreferred {
     config_existed: bool,
     descriptor: Option<Vec<u8>>,
     installed_descriptor: Option<Vec<u8>>,
+    dbus_service: Option<Vec<u8>>,
+    installed_dbus_service: Option<Vec<u8>>,
 }
 
 fn registration_path() -> PathBuf {
     data_home().join(REGISTRATION_PATH)
+}
+
+fn dbus_service_path() -> PathBuf {
+    data_home().join(DBUS_SERVICE_PATH)
 }
 
 fn preferred_path() -> PathBuf {
@@ -98,6 +112,44 @@ fn preferred_path() -> PathBuf {
 
 fn previous_path() -> PathBuf {
     data_home().join(PREVIOUS_PATH)
+}
+
+fn portal_env_path() -> PathBuf {
+    config_home().join("environment.d/90-arke-portal.conf")
+}
+
+fn write_if_changed(path: &Path, contents: &[u8]) -> std::io::Result<bool> {
+    if std::fs::read(path).ok().as_deref() == Some(contents) {
+        return Ok(false);
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, contents)?;
+    Ok(true)
+}
+
+fn sync_gtk_portal_env(on: bool) {
+    let args: &[&str] = if on {
+        &["GTK_USE_PORTAL=1"]
+    } else {
+        &["GTK_USE_PORTAL="]
+    };
+    let _ = Command::new("dbus-update-activation-environment")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn restart_xdg_desktop_portal() {
+    let _ = Command::new("pkill")
+        .args(["-x", "xdg-desktop-portal"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 fn quote_desktop_arg(value: &str) -> String {
@@ -109,6 +161,15 @@ fn portal_descriptor(executable: &Path) -> String {
         "[portal]\n\
          DBusName={SERVICE_NAME}\n\
          Interfaces={PORTAL_INTERFACE};\n\
+         Exec={} {SERVICE_ARG}\n",
+        quote_desktop_arg(&executable.to_string_lossy())
+    )
+}
+
+fn dbus_service_descriptor(executable: &Path) -> String {
+    format!(
+        "[D-BUS Service]\n\
+         Name={SERVICE_NAME}\n\
          Exec={} {SERVICE_ARG}\n",
         quote_desktop_arg(&executable.to_string_lossy())
     )
@@ -202,9 +263,15 @@ fn set_portal_registration(on: bool) -> std::io::Result<()> {
         let executable = std::env::current_exe()?;
         let config_path = preferred_path();
         let descriptor_path = registration_path();
+        let dbus_service_path = dbus_service_path();
         let previous_path = previous_path();
         let config_existed = config_path.exists();
         let existing_descriptor = match std::fs::read(&descriptor_path) {
+            Ok(contents) => Some(contents),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        let existing_dbus_service = match std::fs::read(&dbus_service_path) {
             Ok(contents) => Some(contents),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
@@ -230,6 +297,9 @@ fn set_portal_registration(on: bool) -> std::io::Result<()> {
             if existing_descriptor != previous.installed_descriptor {
                 previous.descriptor = existing_descriptor;
             }
+            if existing_dbus_service != previous.installed_dbus_service {
+                previous.dbus_service = existing_dbus_service;
+            }
             previous
         } else {
             PreviousPreferred {
@@ -238,26 +308,28 @@ fn set_portal_registration(on: bool) -> std::io::Result<()> {
                 config_existed,
                 descriptor: existing_descriptor,
                 installed_descriptor: None,
+                dbus_service: existing_dbus_service,
+                installed_dbus_service: None,
             }
         };
         previous.installed = Some(selected.clone());
         let descriptor = portal_descriptor(&executable);
         previous.installed_descriptor = Some(descriptor.as_bytes().to_vec());
+        let dbus_service = dbus_service_descriptor(&executable);
+        previous.installed_dbus_service = Some(dbus_service.as_bytes().to_vec());
         if let Some(parent) = previous_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(&previous_path, serde_json::to_vec(&previous)?)?;
-        if let Some(parent) = config_path.parent() {
-            std::fs::create_dir_all(parent)?;
+        let new_config = replace_preferred_value(&original, PREFERRED_KEY, Some(&selected));
+        let mut changed = write_if_changed(&config_path, new_config.as_bytes())?;
+        changed |= write_if_changed(&descriptor_path, descriptor.as_bytes())?;
+        changed |= write_if_changed(&dbus_service_path, dbus_service.as_bytes())?;
+        let _ = write_if_changed(&portal_env_path(), b"GTK_USE_PORTAL=1\n");
+        sync_gtk_portal_env(true);
+        if changed {
+            restart_xdg_desktop_portal();
         }
-        std::fs::write(
-            &config_path,
-            replace_preferred_value(&original, PREFERRED_KEY, Some(&selected)),
-        )?;
-        if let Some(parent) = descriptor_path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(descriptor_path, descriptor)?;
     } else {
         let previous_path = previous_path();
         let previous = match std::fs::read(&previous_path) {
@@ -303,8 +375,24 @@ fn set_portal_registration(on: bool) -> std::io::Result<()> {
                     remove_if_exists(&descriptor_path)?;
                 }
             }
+            let dbus_service_path = dbus_service_path();
+            let current_dbus_service = match std::fs::read(&dbus_service_path) {
+                Ok(contents) => Some(contents),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            };
+            if current_dbus_service == previous.installed_dbus_service {
+                if let Some(previous_dbus_service) = previous.dbus_service {
+                    std::fs::write(dbus_service_path, previous_dbus_service)?;
+                } else {
+                    remove_if_exists(&dbus_service_path)?;
+                }
+            }
         }
+        remove_if_exists(&portal_env_path())?;
         remove_if_exists(&previous_path)?;
+        sync_gtk_portal_env(false);
+        restart_xdg_desktop_portal();
     }
     Ok(())
 }
@@ -336,7 +424,7 @@ pub(crate) fn follow_registration(store: &Entity<SettingsStore>, cx: &mut App) {
             "linux-file-chooser-portal",
             move || match set_portal_registration(wanted) {
                 Ok(()) if wanted => log::info!("registered Arke as the XDG FileChooser backend"),
-                Ok(()) => log::info!("restored the previous XDG FileChooser backend"),
+                Ok(()) => log::info!("restored the previous XDG FileChooser backend registration"),
                 Err(error) => log::warn!("could not update XDG FileChooser registration: {error}"),
             },
         );
@@ -861,6 +949,24 @@ mod tests {
     }
 
     #[test]
+    fn dbus_service_descriptor_quotes_the_executable_path() {
+        assert_eq!(
+            dbus_service_descriptor(Path::new("/home/user/Arke app")),
+            "[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.arke\nExec=\"/home/user/Arke app\" --portal-service\n"
+        );
+    }
+
+    #[test]
+    fn previous_registration_defaults_new_dbus_fields_for_older_state() {
+        let previous = serde_json::from_str::<PreviousPreferred>(
+            r#"{"value":null,"installed":null,"config_existed":false,"descriptor":null,"installed_descriptor":null}"#,
+        )
+        .expect("older registration state");
+        assert!(previous.dbus_service.is_none());
+        assert!(previous.installed_dbus_service.is_none());
+    }
+
+    #[test]
     fn file_uri_percent_encodes_reserved_path_characters() {
         let uri = path_uri(b"/tmp/a b#c").expect("absolute local path is valid");
         assert_eq!(uri.as_str(), "file:///tmp/a%20b%23c");
@@ -890,5 +996,33 @@ mod tests {
                 mime_types: Vec::new(),
             }
         ));
+    }
+
+    #[test]
+    fn unrestricted_picker_filters_cover_all_files() {
+        for filter in [
+            PickerFilter {
+                label: "All Files".to_owned(),
+                patterns: vec!["*".to_owned()],
+                mime_types: Vec::new(),
+            },
+            PickerFilter {
+                label: "All files".to_owned(),
+                patterns: Vec::new(),
+                mime_types: Vec::new(),
+            },
+        ] {
+            assert!(filter.is_unrestricted());
+            assert!(matches_picker_filter(Path::new("/tmp/Photo.PNG"), &filter));
+        }
+
+        assert!(
+            !PickerFilter {
+                label: "Images".to_owned(),
+                patterns: vec!["*.png".to_owned()],
+                mime_types: Vec::new(),
+            }
+            .is_unrestricted()
+        );
     }
 }

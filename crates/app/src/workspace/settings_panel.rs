@@ -187,8 +187,9 @@ pub(crate) struct SettingsPanel {
     menu_rows: super::menuprefs::RowKeys,
     /// About › Updates: the download route (`update_route.rs`).
     route_input: Entity<TextInput>,
-    /// The external copy and preview programs' command lines (`external.rs`).
+    /// The external copy, preview and terminal programs' command lines (`external.rs`).
     copy_input: Entity<TextInput>,
+    terminal_input: Entity<TextInput>,
     preview_input: Entity<TextInput>,
     /// The message the external preview program is sent when the selection changes.
     switch_input: Entity<TextInput>,
@@ -255,6 +256,7 @@ pub(crate) struct SettingsPanel {
 pub(super) enum Browse {
     BackgroundImage,
     OpenWithProgram,
+    TerminalProgram,
     ImportSettings,
 }
 
@@ -275,6 +277,12 @@ impl Browse {
                 t!("openwith.filter"),
                 "*.exe",
                 None,
+            ),
+            Self::TerminalProgram => (
+                t!("settings.terminal"),
+                t!("openwith.filter"),
+                if cfg!(windows) { "*.exe" } else { "*" },
+                (!cfg!(windows)).then(|| PathBuf::from("/usr/bin")),
             ),
             // Exports land in Downloads, so start there.
             Self::ImportSettings => (
@@ -510,6 +518,14 @@ impl Workspace {
                     s.open_with_extra.push(path);
                 }
             }),
+            Browse::TerminalProgram => set(cx, |s| {
+                let raw = path.to_string_lossy();
+                s.terminal = if raw.contains(char::is_whitespace) {
+                    format!("\"{raw}\"")
+                } else {
+                    raw.into_owned()
+                };
+            }),
             // Imported even if the page closed meanwhile; only its note then goes nowhere.
             Browse::ImportSettings => backup::import_settings(path, self.settings_view(), cx),
         }
@@ -676,6 +692,18 @@ impl SettingsPanel {
                 this.on_command_input(input, event, |s| &mut s.external_copy, window, cx);
             },
         ));
+        let terminal_input = cx.new(|cx| {
+            let mut input = TextInput::new(files::TERMINAL_PLACEHOLDER.to_owned(), cx).key_stop();
+            input.set_text(settings.terminal.clone(), cx);
+            input
+        });
+        subscriptions.push(cx.subscribe_in(
+            &terminal_input,
+            window,
+            |this, input, event, window, cx| {
+                this.on_command_input(input, event, |s| &mut s.terminal, window, cx);
+            },
+        ));
         let preview_input = cx.new(|cx| {
             let mut input = TextInput::new(files::PREVIEW_PLACEHOLDER.to_owned(), cx).key_stop();
             input.set_text(settings.external_preview.clone(), cx);
@@ -772,6 +800,7 @@ impl SettingsPanel {
             menu_rows: super::menuprefs::RowKeys::default(),
             route_input,
             copy_input,
+            terminal_input,
             preview_input,
             switch_input,
             shortcuts,

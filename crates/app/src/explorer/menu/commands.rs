@@ -460,11 +460,19 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Opens a terminal in the selected folder, or the current one if nothing is selected.
+    /// Opens a terminal in the selected folder (or a selected file's parent folder), or the current
+    /// folder if nothing is selected.
     pub(crate) fn open_terminal(&self, targets: &[(PathBuf, bool)]) {
         let dir = match targets.first() {
             Some((p, true)) => p.clone(),
-            Some((_, false)) => return,
+            Some((p, false)) => match p
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .or_else(|| self.current_path().map(std::path::Path::to_path_buf))
+            {
+                Some(dir) => dir,
+                None => return,
+            },
             None => match self.current_path() {
                 Some(p) => p.to_path_buf(),
                 None => return,

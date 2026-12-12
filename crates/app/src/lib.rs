@@ -519,6 +519,8 @@ fn app_main(mut args: Args) {
         );
         follow_language_setting(&store, cx);
         follow_update_route(&store, cx);
+        #[cfg(target_os = "linux")]
+        platform::follow_terminal_setting(&store, cx);
         let remotes = remote_shell::start(&store, cx);
         let services = Services {
             fs: Arc::new(arke_remote::RoutingFs::new(

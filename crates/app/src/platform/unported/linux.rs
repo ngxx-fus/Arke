@@ -6,7 +6,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use parking_lot::RwLock;
 
 use crate::home::RecentFile;
 use crate::platform::DriveEvent;
@@ -788,8 +791,73 @@ where
         .map_err(ShellError::Io)
 }
 
-/// Opens a terminal in `dir`: `$TERMINAL`, else the first common one found.
+static TERMINAL_COMMAND: LazyLock<RwLock<String>> = LazyLock::new(RwLock::default);
+
+pub(crate) fn set_terminal(command: &str) {
+    command.trim().clone_into(&mut TERMINAL_COMMAND.write());
+}
+
+pub(crate) fn has_configured_terminal() -> bool {
+    !TERMINAL_COMMAND.read().is_empty()
+}
+
+/// Keeps the Linux terminal launcher in sync with Settings › Integration › Terminal.
+pub(crate) fn follow_terminal_setting(
+    store: &gpui::Entity<crate::settings::SettingsStore>,
+    cx: &mut gpui::App,
+) {
+    let apply = |store: &crate::settings::SettingsStore| {
+        if store.loaded {
+            set_terminal(&store.settings.terminal);
+        }
+    };
+    apply(store.read(cx));
+    cx.observe(store, move |store, cx| apply(store.read(cx)))
+        .detach();
+}
+
+fn format_terminal_command(configured: &str, dir: &Path) -> Option<(String, Vec<String>)> {
+    let words = split_words(configured.trim());
+    let (prog, rest) = words.split_first()?;
+    let prog = expand_env(prog);
+    if prog.is_empty() {
+        return None;
+    }
+    let dir_str = dir.to_string_lossy();
+    let args = rest
+        .iter()
+        .map(|arg| {
+            expand_env(arg)
+                .replace("{dir}", &dir_str)
+                .replace("%f", &dir_str)
+                .replace("%d", &dir_str)
+        })
+        .collect();
+    Some((prog, args))
+}
+
+/// Opens a terminal in `dir`: the Settings command if set, else `$TERMINAL`, else the first common
+/// terminal emulator found on `PATH`.
 pub(crate) fn open_terminal(dir: &Path) -> Result<(), ShellError> {
+    let configured = TERMINAL_COMMAND.read().clone();
+    if !configured.is_empty() {
+        let Some((prog, args)) = format_terminal_command(&configured, dir) else {
+            return Err(ShellError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid terminal command",
+            )));
+        };
+        return Command::new(&prog)
+            .args(&args)
+            .current_dir(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(drop)
+            .map_err(ShellError::Io);
+    }
+
     let candidates = std::env::var("TERMINAL").into_iter().chain(
         [
             "x-terminal-emulator",
@@ -1023,5 +1091,31 @@ mod tests {
         assert_eq!(first, [dir.path().join("notes (link).txt")]);
         assert_eq!(second, [dir.path().join("notes (link 2).txt")]);
         assert!(first[0].is_symlink());
+    }
+
+    #[test]
+    fn format_terminal_command_expands_placeholders_and_quoted_programs() {
+        let dir = Path::new("/home/fus/My Project");
+        assert_eq!(
+            format_terminal_command("alacritty", dir),
+            Some(("alacritty".to_owned(), Vec::new()))
+        );
+        assert_eq!(
+            format_terminal_command(r#""/usr/bin/alacritty" --working-directory {dir}"#, dir),
+            Some((
+                "/usr/bin/alacritty".to_owned(),
+                vec![
+                    "--working-directory".to_owned(),
+                    "/home/fus/My Project".to_owned(),
+                ]
+            ))
+        );
+        assert_eq!(
+            format_terminal_command("xfce4-terminal --working-directory=%f", dir),
+            Some((
+                "xfce4-terminal".to_owned(),
+                vec!["--working-directory=/home/fus/My Project".to_owned()]
+            ))
+        );
     }
 }

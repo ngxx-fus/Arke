@@ -540,6 +540,15 @@ pub(super) static ROWS: &[Row] = &[
     .windows()
     .holds(on_off!(keep_running)),
     Row::new(
+        (P::General, G::Startup, 40),
+        "quit-on-last-window-close",
+        "settings.quit_on_last_window_close",
+        startup::quit_on_last_window_close,
+    )
+    .words(&["quit", "exit", "close"])
+    .sub()
+    .holds(on_off!(quit_on_last_window_close)),
+    Row::new(
         (P::General, G::Data, 10),
         "backup",
         "backup.title",
@@ -1212,6 +1221,22 @@ pub(super) static ROWS: &[Row] = &[
     .words(&["browse", "open file", "save file", "xdg", "portal"])
     .when(|_| cfg!(target_os = "linux") && !crate::paths::is_portable())
     .holds(on_off!(file_chooser_portal)),
+    Row::new(
+        (P::Integration, G::Programs, 5),
+        "terminal",
+        "settings.terminal",
+        files::terminal,
+    )
+    .words(&[
+        "shell",
+        "console",
+        "alacritty",
+        "kitty",
+        "xterm",
+        "open terminal here",
+    ])
+    .when(|_| cfg!(target_os = "linux"))
+    .holds(plain!(terminal, |s| command_words(&s.terminal))),
     Row::new(
         (P::Integration, G::Programs, 10),
         "external-preview",

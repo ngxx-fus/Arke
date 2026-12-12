@@ -987,6 +987,8 @@ pub(crate) struct Settings {
     pub(crate) remember_folder_views: bool,
     /// Keep running in the background after the last window closes, for faster reopening.
     pub(crate) keep_running: bool,
+    /// Quit instead of staying in the background after the last window closes.
+    pub(crate) quit_on_last_window_close: bool,
     /// Show folders opened from anywhere in Arke instead of File Explorer (`platform/src/windows/takeover.rs`).
     /// Only while Arke runs in the background; needs `keep_running`.
     pub(crate) open_folders_in_arke: bool,
@@ -1026,6 +1028,9 @@ pub(crate) struct Settings {
     /// (`external.rs`). Empty: off. Before 0.10 `use_teracopy` (see
     /// `legacy_tools::migrate`).
     pub(crate) external_copy: String,
+    /// Terminal program or command template (`{dir}` / `%f`) for "Open in Terminal" on Linux.
+    /// Empty: `$TERMINAL`, then the first installed terminal emulator found.
+    pub(crate) terminal: String,
     /// Double click on empty list space goes up one level.
     pub(crate) double_click_up: bool,
     /// Compute folder sizes in the background (local disks only).
@@ -1253,6 +1258,7 @@ impl Default for Settings {
             default_icon_size: IconSize::default(),
             remember_folder_views: true,
             keep_running: true,
+            quit_on_last_window_close: false,
             open_folders_in_arke: false,
             file_chooser_portal: false,
             win_e_opens_arke: false,
@@ -1268,6 +1274,7 @@ impl Default for Settings {
             queue_same_drive: true,
             verify_copies: false,
             external_copy: String::new(),
+            terminal: String::new(),
             double_click_up: false,
             folder_sizes: true,
             hide_dotfiles: false,

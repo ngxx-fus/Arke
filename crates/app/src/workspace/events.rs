@@ -176,6 +176,8 @@ impl Workspace {
             return;
         };
         match event {
+            #[cfg(target_os = "linux")]
+            ExplorerEvent::PortalPickerAccept => self.accept_portal_picker(cx),
             ExplorerEvent::OpenInNewTab { path, activate } => {
                 self.open_child_tab(tab_ix, path.clone(), *activate, window, cx);
             }

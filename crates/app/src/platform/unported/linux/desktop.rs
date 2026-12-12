@@ -597,6 +597,9 @@ pub(crate) fn fill_new_file(path: &Path, fill: &NewFill) -> Result<(), ShellErro
 
 #[derive(Clone, Debug)]
 enum MenuAction {
+    OpenTerminal {
+        dir: PathBuf,
+    },
     ThunarCommand {
         command: String,
         paths: Vec<PathBuf>,
@@ -610,6 +613,16 @@ enum MenuAction {
         paths: Vec<PathBuf>,
         dest: PathBuf,
     },
+}
+
+fn program_exists_on_path(prog: &str) -> bool {
+    let expanded = super::expand_env(prog);
+    let path = Path::new(&expanded);
+    if path.components().count() > 1 {
+        return path.is_file();
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(path).is_file()))
 }
 
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
@@ -646,14 +659,26 @@ pub(crate) fn shell_menu(
         let id = next_id;
         next_id += 1;
         let icon = uca.icon.as_deref().and_then(|name| load_xdg_icon(name, 24));
-        actions.insert(
-            id,
-            MenuAction::ThunarCommand {
-                command: uca.command,
-                paths: paths.to_vec(),
-                working_dir: working_dir.clone(),
-            },
-        );
+        let is_open_terminal_here = uca.name.trim().eq_ignore_ascii_case("Open Terminal Here");
+        let uca_prog_missing = split_words(&uca.command)
+            .first()
+            .is_none_or(|prog| !program_exists_on_path(prog));
+        let menu_action =
+            if is_open_terminal_here && (super::has_configured_terminal() || uca_prog_missing) {
+                let dir = paths
+                    .first()
+                    .filter(|p| p.is_dir())
+                    .cloned()
+                    .unwrap_or_else(|| working_dir.clone());
+                MenuAction::OpenTerminal { dir }
+            } else {
+                MenuAction::ThunarCommand {
+                    command: uca.command,
+                    paths: paths.to_vec(),
+                    working_dir: working_dir.clone(),
+                }
+            };
+        actions.insert(id, menu_action);
         let item = ShellMenuEntry::Item {
             id,
             verb: None,
@@ -774,6 +799,7 @@ pub(crate) fn invoke_shell_menu(session: u64, id: u32) -> Result<(), ShellError>
         entries.remove(&id).ok_or(ShellError::MenuExpired)?
     };
     match action {
+        MenuAction::OpenTerminal { dir } => super::open_terminal(&dir),
         MenuAction::ThunarCommand {
             command,
             paths,

@@ -537,6 +537,15 @@ impl Explorer {
             cx.propagate();
             return;
         }
+        #[cfg(target_os = "linux")]
+        if self.portal_chooser {
+            if let Some(ix) = self.current_cursor()
+                && let Some((_, true)) = self.path_at(ix)
+            {
+                self.open_index(ix, cx);
+            }
+            return;
+        }
         // A key between the clicks and the rename: no rename (#89).
         self.press.rename_wait = None;
         self.space_preview(cx);
@@ -570,6 +579,11 @@ impl Explorer {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "linux")]
+        if self.portal_chooser {
+            cx.emit(ExplorerEvent::PortalPickerAccept);
+            return;
+        }
         // "Similar results" isn't an item: Enter opens or closes them.
         if self.search.mode && self.similar_focused() {
             self.toggle_similar(cx);
