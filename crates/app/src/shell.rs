@@ -577,6 +577,8 @@ pub(crate) enum PlaceKind {
         remote: bool,
         space: Option<(u64, u64)>,
     },
+    /// A filesystem on a removable device that has been detected but isn't mounted.
+    UnmountedDrive,
     /// A WSL distro (`\\wsl.localhost\<name>`). WSL only starts when it is opened.
     Wsl,
     /// Cloud sync folders such as OneDrive (sync roots registered with Windows).
@@ -1394,6 +1396,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// Ejects a drive (Safely Remove Hardware). Returns the reason if it is in use. Background thread.
     fn eject_drive(&self, root: &Path) -> Result<(), ShellError> {
         let _ = root;
+        Err(ShellError::Unsupported)
+    }
+    /// Mounts an unmounted removable filesystem; the platform may ask its authorization service
+    /// for consent. Background thread.
+    fn mount_drive(&self, device: &Path) -> Result<(), ShellError> {
+        let _ = device;
         Err(ShellError::Unsupported)
     }
     /// Ejects a drive with the shell's own `eject` verb, as File Explorer's menu does, after

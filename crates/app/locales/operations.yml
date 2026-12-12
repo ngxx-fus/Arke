@@ -1692,6 +1692,17 @@ eject.failed:
   ru: "Не удалось извлечь %{name}: %{error}"
   fr: "Impossible d'éjecter %{name} : %{error}"
   ko: "%{name}을(를) 꺼낼 수 없습니다: %{error}"
+mount.failed:
+  en: "Couldn't mount %{name}: %{error}"
+  zh-TW: 無法掛載 %{name}：%{error}
+  zh-CN: 无法挂载 %{name}：%{error}
+  de: "%{name} konnte nicht eingebunden werden: %{error}"
+  es: "No se pudo montar %{name}: %{error}"
+  pt-BR: "Não foi possível montar %{name}: %{error}"
+  ja: "%{name} をマウントできませんでした: %{error}"
+  ru: "Не удалось подключить %{name}: %{error}"
+  fr: "Impossible de monter %{name} : %{error}"
+  ko: "%{name}을(를) 마운트할 수 없습니다: %{error}"
 eject.busy:
   en: it's in use; close the programs using it and try again
   zh-TW: "裝置正在使用中，請關閉使用它的程式後再試一次"

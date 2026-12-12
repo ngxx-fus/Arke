@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{Bounds, Context, Pixels, Point, RenderImage, Window, point, px};
 
@@ -29,6 +30,10 @@ pub(super) struct Zoom {
     /// Full-resolution image (long side up to [`ZOOM_SIDE`]); until loaded, the preview image is
     /// scaled up
     pub(super) full: Option<Arc<RenderImage>>,
+    /// Long side of `full`, or zero if it is not loaded.
+    pub(super) full_side: u32,
+    /// Resolution currently being loaded, or zero when idle.
+    pub(super) requested_side: u32,
     pub(super) generation: u64,
     /// Image top-left relative to the image area's top-left
     pub(super) pan: Point<Pixels>,
@@ -46,6 +51,8 @@ impl Default for Zoom {
             on: false,
             scale: 0.,
             full: None,
+            full_side: 0,
+            requested_side: 0,
             generation: 0,
             pan: Point::default(),
             press: None,
@@ -61,12 +68,23 @@ pub(super) const DOC_ZOOM_NORMAL: usize = 2;
 /// (a full-screen page at 300 % would otherwise be a 100 MB bitmap).
 pub(super) const PDF_ZOOM_SIDE: f32 = 4096.;
 
-/// Long side of the high-res image for "actual size" (4096² × 4 ≈ 64 MB)
-pub(super) const ZOOM_SIDE: u32 = 4096;
+/// Long side of the high-res image for "actual size" (8192² × 4 ≈ 256 MB).
+/// The photo decoder has a 512 MiB allocation limit.
+pub(super) const ZOOM_SIDE: u32 = 8192;
+const ZOOM_RENDER_DELAY: Duration = Duration::from_millis(120);
 /// Zoom change per wheel notch
 pub(super) const ZOOM_STEP: f32 = 1.2;
 /// Largest zoom (relative to actual size)
 pub(super) const ZOOM_MAX: f32 = 16.;
+
+/// Long side needed to keep the image sharp at this zoom. The preview already has up to
+/// `IMAGE_SIDE` pixels, so no additional decode is needed until zooming requires more.
+fn zoom_render_side(width: u32, height: u32, zoom: f32) -> Option<u32> {
+    let native_side = width.max(height).min(ZOOM_SIDE);
+    let needed = (native_side as f64 * f64::from(zoom)).ceil() as u32;
+    let side = needed.min(native_side);
+    (side > IMAGE_SIDE).then_some(side)
+}
 
 /// Fit-to-window rect of the image within the image area (centered, aspect kept).
 pub(super) fn fit_rect(view: Bounds<Pixels>, width: u32, height: u32) -> Bounds<Pixels> {
@@ -138,26 +156,37 @@ impl PreviewPane {
         }
         self.previewer.zoom.on = false;
         self.previewer.zoom.press = None;
+        self.previewer.zoom.full_side = 0;
+        self.previewer.zoom.requested_side = 0;
         self.previewer.zoom.generation += 1;
     }
 
     pub(in crate::explorer) fn handle_zoom_image(
         &mut self,
         generation: u64,
+        side: u32,
         image: Option<Arc<RenderImage>>,
         cx: &mut Context<Self>,
     ) {
+        if generation != self.previewer.zoom.generation
+            || !self.previewer.zoom.on
+            || self.previewer.zoom.requested_side != side
+        {
+            if let Some(image) = image {
+                crate::media::drop_image_later(image, cx);
+            }
+            return;
+        }
+        self.previewer.zoom.requested_side = 0;
         match image {
-            Some(image)
-                if generation == self.previewer.zoom.generation && self.previewer.zoom.on =>
-            {
+            Some(image) => {
                 if let Some(old) = self.previewer.zoom.full.replace(image) {
                     crate::media::drop_image_later(old, cx);
                 }
+                self.previewer.zoom.full_side = side;
                 cx.notify();
             }
-            Some(image) => crate::media::drop_image_later(image, cx),
-            None => {}
+            None => log::debug!("could not render Quick Look image at {side}px"),
         }
     }
 
@@ -174,6 +203,7 @@ impl PreviewPane {
         let (width, height, path) = (*width, *height, path.clone());
         if self.previewer.zoom.on {
             self.previewer.zoom.on = false;
+            self.release_zoom_image(cx);
             cx.notify();
             return;
         }
@@ -189,7 +219,7 @@ impl PreviewPane {
         self.previewer.zoom.pan = clamp_pan(pan, content, view.size);
         self.previewer.zoom.on = true;
         self.previewer.zoom.scale = 1.;
-        self.load_full_image(path, width, height);
+        self.load_full_image(path, width, height, cx);
         cx.notify();
     }
 
@@ -232,6 +262,7 @@ impl PreviewPane {
         let next = (current * ZOOM_STEP.powf(notches)).min(ZOOM_MAX);
         if next <= fit_scale {
             self.previewer.zoom.on = false;
+            self.release_zoom_image(cx);
             cx.notify();
             return;
         }
@@ -247,35 +278,82 @@ impl PreviewPane {
         self.previewer.zoom.pan = clamp_pan(pan, content, view.size);
         self.previewer.zoom.scale = next;
         self.previewer.zoom.on = true;
-        self.load_full_image(path, width, height);
+        self.load_full_image(path, width, height, cx);
         cx.notify();
     }
 
-    /// The preview image is at most `IMAGE_SIDE` on the long side; when zoomed, load a sharp one
-    /// in the background if the original is larger.
-    pub(super) fn load_full_image(&mut self, path: PathBuf, width: u32, height: u32) {
-        if self.previewer.zoom.full.is_none() && width.max(height) > IMAGE_SIDE {
-            self.previewer.zoom.generation += 1;
-            let generation = self.previewer.zoom.generation;
-            let fs = Arc::clone(&self.services.fs);
-            let tx = self.events_tx.clone();
+    /// Release any sharper decode and invalidate its outstanding render request.
+    fn release_zoom_image(&mut self, cx: &mut Context<Self>) {
+        if let Some(image) = self.previewer.zoom.full.take() {
+            crate::media::drop_image_later(image, cx);
+        }
+        self.previewer.zoom.full_side = 0;
+        self.previewer.zoom.requested_side = 0;
+        self.previewer.zoom.generation += 1;
+    }
+
+    /// Decode to the resolution required by the current zoom, debouncing wheel events so a burst
+    /// does not start a separate decode for every notch.
+    pub(super) fn load_full_image(
+        &mut self,
+        path: PathBuf,
+        width: u32,
+        height: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(side) = zoom_render_side(width, height, self.previewer.zoom.scale) else {
+            self.release_zoom_image(cx);
+            return;
+        };
+        if self.previewer.zoom.full_side == side {
+            if self.previewer.zoom.requested_side != 0 {
+                self.previewer.zoom.generation += 1;
+                self.previewer.zoom.requested_side = 0;
+            }
+            return;
+        }
+        if self.previewer.zoom.requested_side == side {
+            return;
+        }
+
+        self.previewer.zoom.generation += 1;
+        let generation = self.previewer.zoom.generation;
+        self.previewer.zoom.requested_side = side;
+        let fs = Arc::clone(&self.services.fs);
+        let tx = self.events_tx.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ZOOM_RENDER_DELAY).await;
+            let current = this
+                .read_with(cx, |this, _| {
+                    let zoom = &this.previewer.zoom;
+                    zoom.on && zoom.generation == generation && zoom.requested_side == side
+                })
+                .unwrap_or(false);
+            if !current {
+                return;
+            }
             spawn_thread("zoom-image", move || {
-                // A camera raw file shows the preview it carries (#333), as big as it is.
+                // A camera raw file shows the preview it carries (#333).
                 let raw = path
                     .extension()
                     .and_then(|ext| ext.to_str())
                     .is_some_and(|ext| arke_core::raw::is_raw_extension(&ext.to_ascii_lowercase()));
                 let photo = if raw {
-                    arke_core::thumbs::raw_photo(fs.as_ref(), &path, ZOOM_SIDE)
+                    arke_core::thumbs::raw_photo(fs.as_ref(), &path, side)
                 } else {
                     fs.read(&path, arke_core::filetype::MAX_THUMBNAIL_SOURCE)
                         .ok()
-                        .and_then(|bytes| arke_core::thumbs::decode_photo(&bytes, ZOOM_SIDE).ok())
+                        .and_then(|bytes| arke_core::thumbs::decode_photo(&bytes, side).ok())
                 };
                 let image = photo.and_then(|photo| crate::media::to_render_image(photo.image));
-                let _ = tx.send(AppEvent::ZoomImage { generation, image });
+                let _ = tx.send(AppEvent::ZoomImage {
+                    generation,
+                    side,
+                    image,
+                });
             });
-        }
+        })
+        .detach();
     }
 
     /// Displayed image size while zoomed.
@@ -401,6 +479,7 @@ impl PreviewPane {
             Some(steps) => self.step_doc_zoom(steps, cx),
             None if image => {
                 self.previewer.zoom.on = false;
+                self.release_zoom_image(cx);
                 cx.notify();
             }
             None => self.reset_doc_zoom(cx),
@@ -542,6 +621,16 @@ mod zoom_tests {
         );
         // Larger than the view: same as fit.
         assert_eq!(shown_rect(view, 800, 200, 1.), fit_rect(view, 800, 200));
+    }
+
+    #[test]
+    fn image_render_resolution_tracks_zoom_in_and_out() {
+        assert_eq!(zoom_render_side(6000, 4000, 0.25), None);
+        assert_eq!(zoom_render_side(6000, 4000, 0.5), Some(3000));
+        assert_eq!(zoom_render_side(6000, 4000, 1.), Some(6000));
+        assert_eq!(zoom_render_side(6000, 4000, 2.), Some(6000));
+        assert_eq!(zoom_render_side(12000, 8000, 1.), Some(ZOOM_SIDE));
+        assert_eq!(zoom_render_side(1200, 800, 4.), None);
     }
 
     /// Quick Look takes most of the window, keeps a margin on small windows and stops growing on

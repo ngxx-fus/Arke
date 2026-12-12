@@ -565,6 +565,21 @@ fn drive_root(path: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Windows caches the local-disk check per drive; Linux has no drive roots, so it checks each
+/// absolute directory once (the shell resolves its mount).
+fn media_probe_path(path: &Path) -> Option<PathBuf> {
+    drive_root(path).or_else(|| {
+        #[cfg(target_os = "linux")]
+        {
+            path.is_absolute().then(|| path.to_path_buf())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    })
+}
+
 /// Physical side a system icon drawn `logical` pixels wide on a display scaled by `scale` is
 /// extracted at: the size it covers on screen, never above [`MAX_ICON_PX`] (the largest frame
 /// Windows keeps) and never below 16. At 150% a 64 px tile icon is asked for at 96 px, not at 64
@@ -1244,11 +1259,11 @@ impl MediaStore {
         })
     }
 
-    /// Whether this folder can get thumbnails and system icons. The first time a drive is seen this
-    /// returns false, and a redraw follows once the background check finishes (drives are never
-    /// probed on the UI thread).
+    /// Whether this folder can get thumbnails and system icons. The first time a drive or path is
+    /// seen this returns false, and a redraw follows once the background check finishes (disks are
+    /// never probed on the UI thread).
     pub(crate) fn media_allowed(&mut self, dir: &Path) -> bool {
-        let Some(root) = drive_root(dir) else {
+        let Some(root) = media_probe_path(dir) else {
             return false;
         };
         if let Some(&local) = self.local_disk.get(&root) {
@@ -1274,7 +1289,7 @@ impl MediaStore {
     /// thumbnails on network locations" on). Still-probing locations count as not remote (redraws
     /// when done).
     pub(crate) fn known_remote(&mut self, dir: &Path) -> bool {
-        match drive_root(dir) {
+        match media_probe_path(dir) {
             // Drive letter: probed and not local (mapped network drive)
             Some(root) => self.local_disk.get(&root) == Some(&false),
             // \\server\share is always remote

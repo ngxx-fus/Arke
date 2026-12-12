@@ -312,6 +312,37 @@ fn grid_view_loads_thumbnails_and_icons_without_blocking(cx: &mut TestAppContext
     fs.release_all();
 }
 
+/// Linux paths have no drive root; their media eligibility is checked per absolute directory.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn linux_local_grid_path_loads_image_thumbnails(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let dir = "/home/pics";
+    let jpeg = jpeg_bytes(400, 200);
+    fs.insert_dir(dir, vec![file("photo.jpg", jpeg.len() as u64)]);
+    fs.set_content(format!("{dir}/photo.jpg"), jpeg);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, shell, dir);
+    wait_until(cx, &view, "load", loaded(dir));
+
+    cx.simulate_keystrokes("ctrl-shift-2");
+    let expected = vec![(
+        PathBuf::from(format!("{dir}/photo.jpg")),
+        MediaKind::Thumbnail,
+    )];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while loaded_media(&view, cx) != expected {
+        assert!(
+            Instant::now() < deadline,
+            "Linux image thumbnail not loaded: {:?}",
+            loaded_media(&view, cx)
+        );
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// A `.ts` file is a recording (MPEG transport stream) or TypeScript: in the grid only the one
 /// whose first bytes are a transport stream's asks Windows for a frame (D703).
 #[gpui::test]

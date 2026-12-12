@@ -297,6 +297,10 @@ pub(super) const COPY_PLACEHOLDER: &str = "program.exe {op} {sources} {dest}";
 /// The same for the Linux terminal command (`open_terminal`).
 pub(super) const TERMINAL_PLACEHOLDER: &str = "alacritty --working-directory {dir}";
 /// The same for the external preview program.
+#[cfg(target_os = "linux")]
+pub(super) const PREVIEW_PLACEHOLDER: &str = "sushi {file}";
+/// The same for other platforms.
+#[cfg(not(target_os = "linux"))]
 pub(super) const PREVIEW_PLACEHOLDER: &str = "program.exe {file}";
 
 /// The terminal program or command template "Open in Terminal" starts on Linux.

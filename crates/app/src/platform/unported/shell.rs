@@ -457,6 +457,16 @@ impl Shell for SystemShell {
         }
     }
 
+    fn mount_drive(&self, device: &Path) -> Result<(), ShellError> {
+        #[cfg(target_os = "linux")]
+        return super::linux::mount_drive(device);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = device;
+            Err(ShellError::Unsupported)
+        }
+    }
+
     fn type_apps(&self, path: &Path, icon_px: u32) -> Vec<TypeApp> {
         #[cfg(target_os = "linux")]
         return super::linux::desktop::type_apps(path, icon_px);

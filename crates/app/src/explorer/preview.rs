@@ -611,8 +611,12 @@ impl Explorer {
             AppEvent::PreviewImages { generation, images } => {
                 p.handle_preview_images(generation, images, cx);
             }
-            AppEvent::ZoomImage { generation, image } => {
-                p.handle_zoom_image(generation, image, cx);
+            AppEvent::ZoomImage {
+                generation,
+                side,
+                image,
+            } => {
+                p.handle_zoom_image(generation, side, image, cx);
             }
             AppEvent::PreviewFolderTotal { generation, bytes } => {
                 p.handle_folder_total(generation, bytes, cx);

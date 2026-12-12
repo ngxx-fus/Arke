@@ -317,6 +317,7 @@ impl Sidebar {
         label: String,
         space: Option<DriveSpace>,
         icon: Option<Icon>,
+        can_expand: bool,
         depth: usize,
         parent: Option<&SharedString>,
         current: Option<&Path>,
@@ -341,8 +342,9 @@ impl Sidebar {
         let children = self.tree.children(path).cloned();
         // No chevron when the node was listed with no children, or a background check found no subfolders,
         // so users do not expand a folder only to find it empty.
-        let leaf =
-            matches!(&children, Some(Some(list)) if list.is_empty()) || self.tree.is_leaf(path);
+        let leaf = !can_expand
+            || matches!(&children, Some(Some(list)) if list.is_empty())
+            || self.tree.is_leaf(path);
         // An expanded folder can draw hundreds of rows on every frame: the row's handlers share
         // one copy of its path, and copy it again only when they fire.
         let shared: Rc<Path> = Rc::from(path);
@@ -531,6 +533,7 @@ impl Sidebar {
                         child_name(child),
                         None,
                         None,
+                        true,
                         depth + 1,
                         Some(&key),
                         current,
@@ -710,6 +713,7 @@ impl Sidebar {
                 label,
                 None,
                 Some(Icon::NetDrive),
+                true,
                 0,
                 None,
                 current,
@@ -724,6 +728,7 @@ impl Sidebar {
                 label,
                 None,
                 Some(Icon::NetDrive),
+                true,
                 0,
                 None,
                 current,
@@ -746,6 +751,7 @@ impl Sidebar {
             PlaceKind::Drive { remote, space } => {
                 (if remote { Icon::NetDrive } else { Icon::Drive }, space)
             }
+            PlaceKind::UnmountedDrive => (Icon::Drive, None),
             PlaceKind::Folder(kf) => (known_icon(kf), None),
             PlaceKind::Wsl => (Icon::Terminal, None),
             PlaceKind::Phone => (Icon::Phone, None),
@@ -769,6 +775,7 @@ impl Sidebar {
             label,
             space,
             Some(icon),
+            place.kind != PlaceKind::UnmountedDrive,
             0,
             None,
             current,
@@ -867,6 +874,7 @@ const fn in_this_pc(kind: PlaceKind, mapped: bool) -> bool {
             PlaceKind::Folder(KnownFolder::Profile)
                 | PlaceKind::Cloud
                 | PlaceKind::Drive { remote: false, .. }
+                | PlaceKind::UnmountedDrive
                 | PlaceKind::Wsl
                 | PlaceKind::Phone
         ),

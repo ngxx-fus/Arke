@@ -20,7 +20,7 @@ use crate::assets::Icon;
 use crate::explorer::drop_policy::{Role, Target as DropTarget};
 use crate::explorer::{Added, DropPlace, Edges, Look, TakesDrops as _};
 use crate::settings::{PinSlot, SettingsStore, SidebarSection};
-use crate::shell::Place;
+use crate::shell::{Place, PlaceKind};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 use crate::workspace::pindrop::{self, PinArea, PinDrops as _};
@@ -243,7 +243,7 @@ impl Sidebar {
         // Named and drawn as on a tile: a drive is "Local Disk (C:)" with its icon, not "C:\"
         // with a folder's (#371). Named first, with the places and the names borrowed rather than
         // copied on every frame: drawing the rows needs `cx` to itself.
-        let looks: Vec<(String, Option<Icon>)> = {
+        let looks: Vec<(String, Option<Icon>, bool)> = {
             let settings = &SettingsStore::global(cx).read(cx).settings;
             let places = self.places(cx);
             listed
@@ -254,21 +254,21 @@ impl Sidebar {
                         .get(&crate::place_names::key(path))
                         .cloned()
                         .unwrap_or_else(|| favorite_default(&settings.place_names, places, path));
-                    let icon = places
-                        .iter()
-                        .find(|p| p.path == *path)
-                        .map(|p| place_icon(p.kind));
-                    (label, icon)
+                    let place = places.iter().find(|p| p.path == *path);
+                    let icon = place.map(|p| place_icon(p.kind));
+                    let can_expand = place.is_none_or(|p| p.kind != PlaceKind::UnmountedDrive);
+                    (label, icon, can_expand)
                 })
                 .collect()
         };
-        for (ix, (path, (label, icon))) in listed.iter().zip(looks).enumerate() {
+        for (ix, (path, (label, icon, can_expand))) in listed.iter().zip(looks).enumerate() {
             let row_at = pinned_rows.len();
             self.render_tree(
                 path,
                 label.clone(),
                 None,
                 icon,
+                can_expand,
                 0,
                 None,
                 current,

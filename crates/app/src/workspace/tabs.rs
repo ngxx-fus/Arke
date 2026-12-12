@@ -850,6 +850,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_unmounted_drive(&path, cx) {
+            self.mount_drive(path, cx);
+            return;
+        }
         let at = self.tabs.len();
         self.open_folder_tab(path, at, modifiers.control, window, cx);
     }
@@ -863,12 +867,22 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_unmounted_drive(&path, cx) {
+            self.mount_drive(path, cx);
+            return;
+        }
         if modifiers.control {
             let at = self.tabs.len();
             self.open_folder_tab(path, at, modifiers.shift, window, cx);
         } else {
             self.navigate_active(path, window, cx);
         }
+    }
+
+    fn is_unmounted_drive(&self, path: &Path, cx: &Context<Self>) -> bool {
+        self.active_view().read(cx).places.iter().any(|place| {
+            place.path == path && place.kind == crate::shell::PlaceKind::UnmountedDrive
+        })
     }
 
     /// Where tab `from` may go when asked to move to `to`: pinned tabs stay among the pinned

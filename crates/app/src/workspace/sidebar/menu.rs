@@ -57,6 +57,7 @@ const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
             Icon::Folder
         }
         A::EjectDrive(_) => Icon::ArrowUp,
+        A::MountDrive(_) => Icon::Drive,
         A::FormatDrive(_) => Icon::Drive,
         A::DiskCleanup(_) | A::EmptyRecycleBin => Icon::Trash,
         A::DisconnectDrive(_) => Icon::Power,
@@ -144,6 +145,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::WindowClose => "win_close",
         A::OpenSettings => "settings",
         A::MapDrive
+        | A::MountDrive(_)
         | A::RemoveRecent(_)
         | A::SetSidebarPeek(_)
         | A::ToggleFollow(_)
@@ -203,6 +205,7 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::EmptyRecycleBin | A::RestoreAllRecycled | A::RemoveRecent(_) => 13,
         A::DisconnectDrive(_)
         | A::EjectDrive(_)
+        | A::MountDrive(_)
         | A::FormatDrive(_)
         | A::DiskCleanup(_)
         | A::ToggleSearchNetwork(_)
@@ -331,6 +334,13 @@ impl Workspace {
         let favorite = matches!(at, MenuFor::Favorite | MenuFor::HomeFavorite);
         // The place itself (a drive, a network place, a favorite), not a folder in its tree.
         let top = !matches!(at, MenuFor::Tree { depth } if depth > 0);
+        if top
+            && places
+                .iter()
+                .any(|p| p.path == path && p.kind == PlaceKind::UnmountedDrive)
+        {
+            return vec![row(t!("sidebar.mount"), SidebarAction::MountDrive(place))];
+        }
         let mut items = vec![row(
             t!("sidebar.open_in_new_tab"),
             SidebarAction::OpenInNewTab(place.clone()),
@@ -390,7 +400,11 @@ impl Workspace {
             }
             if drive && view.services.shell.is_ejectable(path) {
                 items.push(row(
-                    t!("sidebar.eject"),
+                    if cfg!(target_os = "linux") {
+                        t!("sidebar.unmount")
+                    } else {
+                        t!("sidebar.eject")
+                    },
                     SidebarAction::EjectDrive(place.clone()),
                 ));
             }

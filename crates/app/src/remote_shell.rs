@@ -1661,6 +1661,9 @@ impl Shell for RemoteShell {
     fn eject_drive(&self, root: &Path) -> Result<(), ShellError> {
         self.inner.eject_drive(root)
     }
+    fn mount_drive(&self, device: &Path) -> Result<(), ShellError> {
+        self.inner.mount_drive(device)
+    }
     fn eject_with_windows(&self, root: &Path) -> Result<(), ShellError> {
         self.inner.eject_with_windows(root)
     }

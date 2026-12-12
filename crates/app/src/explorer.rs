@@ -474,6 +474,7 @@ pub(crate) enum AppEvent {
     /// High-resolution image for Quick Look's actual-size mode.
     ZoomImage {
         generation: u64,
+        side: u32,
         image: Option<Arc<gpui::RenderImage>>,
     },
     /// A listing, change or failure for the column view's parent column (`column` tells it apart

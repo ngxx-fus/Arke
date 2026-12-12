@@ -279,6 +279,7 @@ impl Workspace {
             }
             SidebarAction::DisconnectDrive(drive) => self.disconnect_drive(drive, cx),
             SidebarAction::EjectDrive(drive) => self.eject_drive(drive, cx),
+            SidebarAction::MountDrive(device) => self.mount_drive(device, cx),
             SidebarAction::ToggleSearchNetwork(path) => {
                 crate::global_search::toggle_network(path, cx);
             }
@@ -337,6 +338,36 @@ impl Workspace {
                 });
             }
         }
+    }
+
+    /// Mounts an unmounted filesystem, then refreshes the places shown in every active pane.
+    pub(in crate::workspace) fn mount_drive(&mut self, device: PathBuf, cx: &mut Context<Self>) {
+        let shell = Arc::clone(&self.active_view().read(cx).services.shell);
+        let view = self.active_view().clone();
+        let (tx, rx) = flume::bounded(1);
+        let target = device.clone();
+        crate::explorer::spawn_thread("mount-drive", move || {
+            let _ = tx.send(shell.mount_drive(&target));
+        });
+        cx.spawn(async move |this, cx| {
+            let result = rx
+                .recv_async()
+                .await
+                .unwrap_or(Err(crate::shell::ShellError::Unsupported));
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => this.reload_all_places(cx),
+                Err(error) => {
+                    log::info!("mount {} failed: {error}", device.display());
+                    view.update(cx, |v, cx| {
+                        v.notice.text = Some(
+                            t!("mount.failed", name = device.display(), error = error).into_owned(),
+                        );
+                        cx.notify();
+                    });
+                }
+            });
+        })
+        .detach();
     }
 
     /// Moves tabs on this drive to the user folder first (Arke's own watchers must not block the eject),

@@ -66,6 +66,32 @@ fn window(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext
     window_at(cx, fs(), r"C:\work")
 }
 
+#[gpui::test]
+fn an_unmounted_removable_volume_has_a_mount_menu(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(Place {
+        label: "Ventoy".into(),
+        path: PathBuf::from("/dev/sda1"),
+        kind: PlaceKind::UnmountedDrive,
+    });
+    let (ws, cx) = setup_workspace_with(cx, fs(), shell, r"C:\work");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "unmounted volume listed", |view| {
+        view.places
+            .iter()
+            .any(|place| place.kind == PlaceKind::UnmountedDrive)
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    refresh(cx);
+    assert!(shows(cx, "Ventoy"));
+
+    side_menus::right_click(cx, "sidebar Ventoy");
+    assert_eq!(
+        side_menus::labels(cx).unwrap(),
+        [rust_i18n::t!("sidebar.mount").into_owned()]
+    );
+}
+
 fn refresh(cx: &mut VisualTestContext) {
     for _ in 0..3 {
         cx.update(|window, _| window.refresh());

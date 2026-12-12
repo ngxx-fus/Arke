@@ -126,8 +126,10 @@ pub(super) enum SidebarAction {
     MapDrive,
     /// Windows "Disconnect network drive" dialog.
     DisconnectDrive(PathBuf),
-    /// Eject a removable drive.
+    /// Safely unmount a removable drive.
     EjectDrive(PathBuf),
+    /// Mount a detected, unmounted removable filesystem.
+    MountDrive(PathBuf),
     /// Rename a mapped drive or network place in place (the name is Arke's own).
     RenamePlace(PathBuf),
     /// Give a favorite a name of its own, shown on its tile or row (#259).
@@ -782,6 +784,7 @@ pub(crate) const fn place_icon(kind: PlaceKind) -> Icon {
         PlaceKind::Folder(kf) => known_icon(kf),
         PlaceKind::Drive { remote: true, .. } => Icon::NetDrive,
         PlaceKind::Drive { .. } => Icon::Drive,
+        PlaceKind::UnmountedDrive => Icon::Drive,
         PlaceKind::Wsl => Icon::Terminal,
         PlaceKind::Phone => Icon::Phone,
         PlaceKind::Cloud => Icon::Cloud,

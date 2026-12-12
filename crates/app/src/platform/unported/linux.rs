@@ -123,6 +123,21 @@ pub(crate) fn places() -> Vec<Place> {
             kind: PlaceKind::Drive { remote, space },
         });
     }
+    match removable_volumes() {
+        Ok(volumes) => {
+            for volume in volumes
+                .into_iter()
+                .filter(|volume| volume.mountpoint.is_none())
+            {
+                out.push(Place {
+                    label: volume.label,
+                    path: volume.device,
+                    kind: PlaceKind::UnmountedDrive,
+                });
+            }
+        }
+        Err(error) => log::warn!("couldn't scan removable drives: {error}"),
+    }
     for (gvfs_dir, label, remote) in gvfs_mounts() {
         if !out.iter().any(|p| p.path == gvfs_dir) {
             let space = (!remote).then(|| space(&gvfs_dir)).flatten();
@@ -134,6 +149,118 @@ pub(crate) fn places() -> Vec<Place> {
         }
     }
     out
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct RemovableVolume {
+    device: PathBuf,
+    label: String,
+    mountpoint: Option<PathBuf>,
+}
+
+/// Removable filesystems from util-linux, including partitions not mounted yet.
+fn removable_volumes() -> Result<Vec<RemovableVolume>, ShellError> {
+    let output = Command::new("lsblk")
+        .args([
+            "--json",
+            "--paths",
+            "--output",
+            "NAME,TYPE,RM,TRAN,FSTYPE,LABEL,MOUNTPOINTS",
+        ])
+        .stdin(Stdio::null())
+        .output()?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(ShellError::Host(if detail.is_empty() {
+            format!("lsblk exited with {}", output.status)
+        } else {
+            detail
+        }));
+    }
+    let json = String::from_utf8_lossy(&output.stdout);
+    parse_removable_volumes(&json)
+}
+
+fn parse_removable_volumes(json: &str) -> Result<Vec<RemovableVolume>, ShellError> {
+    let listing: serde_json::Value = serde_json::from_str(json)
+        .map_err(|error| ShellError::Host(format!("lsblk returned invalid JSON: {error}")))?;
+    let devices = listing
+        .get("blockdevices")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| ShellError::Host("lsblk returned no block device list".into()))?;
+    let mut volumes = Vec::new();
+    fn visit(node: &serde_json::Value, parent_removable: bool, volumes: &mut Vec<RemovableVolume>) {
+        let removable = parent_removable
+            || node.get("rm").and_then(serde_json::Value::as_bool) == Some(true)
+            || node
+                .get("tran")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|transport| matches!(transport, "usb" | "mmc"));
+        let children = node.get("children").and_then(serde_json::Value::as_array);
+        if removable
+            && children.is_none_or(Vec::is_empty)
+            && let Some(device) = node
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .map(PathBuf::from)
+            && device.starts_with("/dev/")
+            && let Some(filesystem) = node
+                .get("fstype")
+                .and_then(serde_json::Value::as_str)
+                .filter(|fs| !fs.is_empty() && !matches!(*fs, "swap" | "crypto_LUKS"))
+        {
+            let mountpoint = node
+                .get("mountpoints")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|points| {
+                    points
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .find(|path| !path.is_empty() && !path.starts_with('['))
+                })
+                .or_else(|| {
+                    node.get("mountpoints")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|path| !path.is_empty())
+                })
+                .map(PathBuf::from);
+            let label = node
+                .get("label")
+                .and_then(serde_json::Value::as_str)
+                .filter(|label| !label.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    device
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| filesystem.to_owned());
+            volumes.push(RemovableVolume {
+                device,
+                label,
+                mountpoint,
+            });
+        }
+        if let Some(children) = children {
+            for child in children {
+                visit(child, removable, volumes);
+            }
+        }
+    }
+    for device in devices {
+        visit(device, false, &mut volumes);
+    }
+    Ok(volumes)
+}
+
+/// The names under `/sys/class/block` change when a block device or partition is added or removed.
+fn block_device_nodes() -> BTreeSet<String> {
+    std::fs::read_dir("/sys/class/block")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect()
 }
 
 const NETWORK_FS: [&str; 9] = [
@@ -251,6 +378,7 @@ pub(crate) fn watch_drives() -> flume::Receiver<DriveEvent> {
                 return;
             };
             let mut known = current_watched_mounts();
+            let mut known_devices = block_device_nodes();
             loop {
                 let mut pfd = libc::pollfd {
                     fd: mounts_file.as_raw_fd(),
@@ -264,13 +392,15 @@ pub(crate) fn watch_drives() -> flume::Receiver<DriveEvent> {
                     std::thread::sleep(Duration::from_secs(2));
                 }
                 let now = current_watched_mounts();
-                if now != known {
+                let devices = block_device_nodes();
+                if now != known || devices != known_devices {
                     for removed in known.difference(&now) {
                         if tx.send(DriveEvent::Leaving(removed.clone())).is_err() {
                             return;
                         }
                     }
                     known = now;
+                    known_devices = devices;
                     if tx.send(DriveEvent::Changed).is_err() {
                         return;
                     }
@@ -355,6 +485,34 @@ pub(crate) fn is_ejectable(root: &Path) -> bool {
     is_ejectable_path(root)
 }
 
+/// Mounts a removable filesystem using UDisks, which invokes the desktop's PolicyKit prompt if
+/// this user needs authorization.
+pub(crate) fn mount_drive(device: &Path) -> Result<(), ShellError> {
+    let available = removable_volumes()?
+        .into_iter()
+        .any(|volume| volume.device == device && volume.mountpoint.is_none());
+    if !available {
+        return Err(ShellError::Host(format!(
+            "{} is no longer an unmounted removable filesystem",
+            device.display()
+        )));
+    }
+    let output = Command::new("udisksctl")
+        .args(["mount", "--block-device"])
+        .arg(device)
+        .stdin(Stdio::null())
+        .output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    Err(ShellError::Host(if detail.is_empty() {
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    } else {
+        detail
+    }))
+}
+
 /// Unmounts a removable drive or GVFS volume via `gio mount -u` or `udisksctl unmount`.
 pub(crate) fn eject_drive(root: &Path) -> Result<(), ShellError> {
     if !is_ejectable(root) {
@@ -380,7 +538,7 @@ pub(crate) fn eject_drive(root: &Path) -> Result<(), ShellError> {
     if let Some((dev, _, _)) = proc_mounts().into_iter().find(|(_, dir, _)| dir == root)
         && dev.starts_with("/dev/")
         && let Ok(out) = Command::new("udisksctl")
-            .args(["unmount", "--no-user-interaction", "-b", &dev])
+            .args(["unmount", "-b", &dev])
             .stdin(Stdio::null())
             .output()
     {
@@ -1062,6 +1220,46 @@ pub(crate) fn memory_use() -> Option<(u64, u64, u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removable_scan_lists_only_unmounted_filesystems_on_removable_devices() {
+        let json = r#"{
+          "blockdevices": [
+            {"name":"/dev/sda","type":"disk","rm":true,"tran":null,"children":[
+              {"name":"/dev/sda1","type":"part","rm":true,"tran":null,"fstype":"exfat","label":"Ventoy","mountpoints":[]},
+              {"name":"/dev/sda2","type":"part","rm":true,"tran":null,"fstype":"vfat","label":"VTOYEFI","mountpoints":[]},
+              {"name":"/dev/sda3","type":"part","rm":true,"tran":null,"fstype":null,"label":null,"mountpoints":[]}
+            ]},
+            {"name":"/dev/sdb","type":"disk","rm":false,"tran":"usb","children":[
+              {"name":"/dev/sdb1","type":"part","rm":false,"tran":null,"fstype":"ext4","label":null,"mountpoints":[]}
+            ]},
+            {"name":"/dev/nvme0n1","type":"disk","rm":false,"tran":"nvme","children":[
+              {"name":"/dev/nvme0n1p1","type":"part","rm":false,"tran":null,"fstype":"vfat","label":null,"mountpoints":["/boot/efi"]},
+              {"name":"/dev/nvme0n1p3","type":"part","rm":false,"tran":null,"fstype":"ext4","label":null,"mountpoints":["/"]}
+            ]}
+          ]
+        }"#;
+        assert_eq!(
+            parse_removable_volumes(json).unwrap(),
+            [
+                RemovableVolume {
+                    device: PathBuf::from("/dev/sda1"),
+                    label: "Ventoy".into(),
+                    mountpoint: None,
+                },
+                RemovableVolume {
+                    device: PathBuf::from("/dev/sda2"),
+                    label: "VTOYEFI".into(),
+                    mountpoint: None,
+                },
+                RemovableVolume {
+                    device: PathBuf::from("/dev/sdb1"),
+                    label: "sdb1".into(),
+                    mountpoint: None,
+                },
+            ]
+        );
+    }
 
     #[test]
     fn split_words_handles_quotes_and_escapes() {

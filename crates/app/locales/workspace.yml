@@ -437,6 +437,28 @@ sidebar.eject:
   ru: "Извлечь"
   fr: "Éjecter"
   ko: "꺼내기"
+sidebar.mount:
+  en: Mount
+  zh-TW: 掛載
+  zh-CN: 挂载
+  de: Einbinden
+  es: Montar
+  pt-BR: Montar
+  ja: マウント
+  ru: "Подключить"
+  fr: Monter
+  ko: 마운트
+sidebar.unmount:
+  en: Unmount
+  zh-TW: 卸載
+  zh-CN: 卸载
+  de: Aushängen
+  es: Desmontar
+  pt-BR: Desmontar
+  ja: アンマウント
+  ru: "Отключить"
+  fr: Démonter
+  ko: 마운트 해제
 home.title:
   en: Home
   zh-TW: 首頁
