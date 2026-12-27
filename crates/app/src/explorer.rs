@@ -784,6 +784,8 @@ pub(crate) enum ViewMode {
 /// Events handled by the tab strip (`Workspace`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ExplorerEvent {
+    #[cfg(target_os = "linux")]
+    PortalPickerAccept,
     OpenInNewTab {
         path: PathBuf,
         activate: bool,
@@ -1224,6 +1226,10 @@ pub(crate) struct Explorer {
     /// The query's result over this folder and the filter computing it (`filters.rs` keeps
     /// it).
     filter: filters::ListFilter,
+    #[cfg(target_os = "linux")]
+    portal_filter: Option<crate::platform::portal::PickerFilter>,
+    #[cfg(target_os = "linux")]
+    portal_chooser: bool,
     /// The search panel under the box: its filter menu, keyboard position and whether it is
     /// open (`scope.rs` keeps it).
     panel: scope::SearchPanel,
@@ -1702,6 +1708,10 @@ impl Explorer {
             query: String::new(),
             filter_terms: Vec::new(),
             filter: filters::ListFilter::default(),
+            #[cfg(target_os = "linux")]
+            portal_filter: None,
+            #[cfg(target_os = "linux")]
+            portal_chooser: false,
             panel: scope::SearchPanel::new(cx.focus_handle()),
             search_pick: search_select::SearchPick::default(),
             similar: similar::Similar::new(),

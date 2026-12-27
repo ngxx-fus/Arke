@@ -44,6 +44,8 @@ pub(crate) use arke_platform::{
 };
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::portal;
 #[cfg(not(windows))]
 #[cfg_attr(
     target_os = "linux",

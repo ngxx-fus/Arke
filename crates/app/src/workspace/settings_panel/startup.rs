@@ -188,6 +188,18 @@ pub(super) fn single_window(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> Any
     )
 }
 
+/// Registers Arke as the XDG FileChooser backend independently of folder handling.
+pub(super) fn file_chooser_portal(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Folder,
+        t!("settings.file_chooser_portal"),
+        Some(t!("settings.file_chooser_portal_desc")),
+        switch("file-chooser-portal", p.s.file_chooser_portal, |st| {
+            st.file_chooser_portal = !st.file_chooser_portal;
+        }),
+    )
+}
+
 /// "Open folders in Arke". While it is on but programs running as administrator still open File
 /// Explorer (the approval to register Arke for them was declined, or the setting was on before
 /// Arke asked), a line under it says so, with "Fix" to ask again (#451, #629).

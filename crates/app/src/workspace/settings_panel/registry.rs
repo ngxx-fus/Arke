@@ -147,6 +147,7 @@ pub(super) enum GroupId {
     Keys,
     IntegrationNote,
     WindowsShell,
+    Portal,
     Programs,
     AboutHead,
     AboutRows,
@@ -326,6 +327,11 @@ pub(super) static GROUPS: &[GroupDef] = &[
         GroupId::Programs,
         PageId::Integration,
         Some("settings.group_programs"),
+    ),
+    GroupDef::boxed(
+        GroupId::Portal,
+        PageId::Integration,
+        Some("settings.group_portal"),
     ),
     GroupDef::bare(GroupId::AboutHead, PageId::About),
     GroupDef::boxed(GroupId::AboutRows, PageId::About, None),
@@ -1466,6 +1472,15 @@ pub(super) static ROWS: &[Row] = &[
     .when(|_| !crate::update::installed_by_setup())
     .windows()
     .holds(on_off!(start_menu)),
+    Row::new(
+        (P::Integration, G::Portal, 10),
+        "file-chooser-portal",
+        "settings.file_chooser_portal",
+        startup::file_chooser_portal,
+    )
+    .words(&["browse", "open file", "save file", "xdg", "portal"])
+    .when(|_| cfg!(target_os = "linux") && !crate::paths::is_portable())
+    .holds(on_off!(file_chooser_portal)),
     Row::new(
         (P::Integration, G::Programs, 10),
         "external-preview",

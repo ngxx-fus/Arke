@@ -57,6 +57,10 @@ tar.workspace = true
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 # The whole-computer search service (`arke --indexd`), as on Windows.
 arke-indexd.workspace = true
+ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "backend", "file_chooser"] }
+futures = { version = "0.3", features = ["thread-pool"] }
+mime_guess = "2"
+zbus = { workspace = true }
 
 # Arke is Windows-only for now; on other targets build.rs stops with a clear message instead of
 # these failing to build (#57).

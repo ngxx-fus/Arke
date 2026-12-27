@@ -214,6 +214,10 @@ impl Workspace {
     /// navigate), beside every other open window's (`session.rs`). Skipped until settings are
     /// loaded and the startup switch is done, so the previous session is not overwritten.
     pub(super) fn save_session_if_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        if self.portal_picker.is_some() {
+            return;
+        }
         if self.startup != Startup::Done || !SettingsStore::global(cx).read(cx).loaded {
             return;
         }

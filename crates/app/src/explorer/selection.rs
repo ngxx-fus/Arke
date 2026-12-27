@@ -635,6 +635,15 @@ impl Explorer {
         }
         // A key between the clicks and the rename: no rename (#89).
         self.press.rename_wait = None;
+        #[cfg(target_os = "linux")]
+        if self.portal_chooser {
+            if let Some(ix) = self.current_cursor()
+                && let Some((_, true)) = self.path_at(ix)
+            {
+                self.open_index(ix, cx);
+            }
+            return;
+        }
         // The keyboard repeating a held key is no new press: nothing runs, and nothing else gets
         // the key either (#1801). Wherever the focus is: the window knows what it is dispatching.
         // Run from a menu or the command list there is no key press, so this is false.
@@ -680,6 +689,11 @@ impl Explorer {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "linux")]
+        if self.portal_chooser {
+            cx.emit(ExplorerEvent::PortalPickerAccept);
+            return;
+        }
         // "Similar results" isn't an item: Enter opens or closes them.
         if self.similar_focused() {
             self.toggle_similar(cx);
@@ -834,6 +848,10 @@ impl Explorer {
         if is_dir {
             self.navigate(path, NavKind::New, cx);
         } else {
+            #[cfg(target_os = "linux")]
+            if self.portal_chooser {
+                return;
+            }
             self.open_file(path, cx);
         }
     }
@@ -1349,6 +1367,15 @@ impl Explorer {
         }
         // A key between the clicks and the rename: no rename (#89).
         self.press.rename_wait = None;
+        #[cfg(target_os = "linux")]
+        if self.portal_chooser {
+            if let Some(ix) = self.current_cursor()
+                && let Some((_, true)) = self.path_at(ix)
+            {
+                self.open_index(ix, cx);
+            }
+            return;
+        }
         // A dialog over the list owns the keyboard (#565).
         if self.confirm_dialog.is_open() {
             return;

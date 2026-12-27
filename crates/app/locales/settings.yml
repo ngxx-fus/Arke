@@ -5065,6 +5065,42 @@ settings.takeover_desc:
   uk: Папки, які відкривають інші застосунки (зокрема «Показати в папці»), відкриваються в Arke; вимкніть, щоб скасувати
   sk: Priečinky, ktoré otvárajú iné aplikácie, vrátane „Zobraziť v priečinku“, sa otvoria v Arke; vypnutím to vrátite späť
   cs: Složky otevírané jinými aplikacemi, včetně příkazu „Zobrazit ve složce“, se otevřou v Arke; vypnutím to vrátíte zpět
+settings.file_chooser_portal:
+  en: "Arke file picker"
+  zh-TW: "Arke 檔案選擇器"
+  zh-CN: "Arke 文件选择器"
+  de: "Arke-Dateiauswahl"
+  es: "Selector de archivos de Arke"
+  pt-BR: "Seletor de arquivos do Arke"
+  ja: "Arke ファイル選択"
+  ru: "Выбор файлов в Arke"
+  fr: "Sélecteur de fichiers Arke"
+  ko: "Arke 파일 선택기"
+  th: "ตัวเลือกไฟล์ของ Arke"
+  vi: "Trình chọn tệp Arke"
+  it: "Selettore di file Arke"
+  pl: "Wybór plików Arke"
+  uk: "Вибір файлів Arke"
+  sk: "Výber súborov Arke"
+  cs: "Výběr souborů Arke"
+settings.file_chooser_portal_desc:
+  en: "Use Arke when apps ask to open or save files; the desktop portal may need restarting. Turn off to restore the previous portal choice"
+  zh-TW: "其他應用程式要求開啟或儲存檔案時使用 Arke；桌面 portal 可能需要重新啟動。關閉即可還原先前的 portal 設定"
+  zh-CN: "应用程序请求打开或保存文件时使用 Arke；桌面 portal 可能需要重新启动。关闭即可还原之前的 portal 设置"
+  de: "Arke verwenden, wenn Apps Dateien öffnen oder speichern; möglicherweise muss das Desktop-Portal neu gestartet werden. Ausschalten, um die vorherige Auswahl wiederherzustellen"
+  es: "Usar Arke cuando las aplicaciones pidan abrir o guardar archivos; puede que sea necesario reiniciar el portal del escritorio. Desactive para restaurar la selección anterior"
+  pt-BR: "Use o Arke quando os apps solicitarem abrir ou salvar arquivos; talvez seja necessário reiniciar o portal da área de trabalho. Desative para restaurar a escolha anterior"
+  ja: "アプリがファイルを開く／保存するときに Arke を使用します。デスクトップ portal の再起動が必要な場合があります。オフにすると以前の設定に戻ります"
+  ru: "Использовать Arke, когда приложения открывают или сохраняют файлы; может потребоваться перезапустить портал рабочего стола. Выключите, чтобы восстановить прежний выбор"
+  fr: "Utiliser Arke quand les applications ouvrent ou enregistrent des fichiers ; le portail du bureau devra peut-être être redémarré. Désactivez pour restaurer la sélection précédent"
+  ko: "앱에서 파일을 열거나 저장할 때 Arke를 사용합니다. 데스크톱 portal을 다시 시작해야 할 수 있습니다. 끄면 이전 portal 선택으로 복원합니다"
+  th: "ใช้ Arke เมื่อแอปขอเปิดหรือบันทึกไฟล์ อาจต้องรีสตาร์ตเดสก์ท็อปพอร์ทัล ปิดเพื่อคืนค่าตัวเลือกก่อนหน้า"
+  vi: "Dùng Arke khi ứng dụng yêu cầu mở hoặc lưu tệp; có thể cần khởi động lại desktop portal. Tắt để khôi phục lựa chọn trước đó"
+  it: "Usa Arke quando le app chiedono di aprire o salvare file; potrebbe essere necessario riavviare il portale desktop. Disattiva per ripristinare la scelta precedente"
+  pl: "Używaj Arke, gdy aplikacje proszą o otwarcie lub zapisanie plików; może być wymagany restart portalu pulpitu. Wyłącz, aby przywrócić poprzedni wybór"
+  uk: "Використовувати Arke, коли застосунки просять відкрити або зберегти файли; може знадобитися перезапуск порталу стільниці. Вимкніть, щоб відновити попередній вибір"
+  sk: "Použiť Arke, keď aplikácie žiadajú o otvorenie alebo uloženie súborov; možno bude potrebné reštartovať portál pracovnej plochy. Vypnutím obnovíte predchádzajúcu voľbu"
+  cs: "Použít Arke, když aplikace žádají o otevření nebo uložení souborů; může být nutné restartovat portál plochy. Vypnutím obnovíte předchozí volbu"
 settings.takeover_admin:
   en: "Programs run as administrator, like Task Manager, still open File Explorer"
   zh-TW: "工作管理員等以系統管理員執行的程式還會用檔案總管開"
@@ -8240,6 +8276,24 @@ settings.group_programs:
   uk: Інші програми
   sk: Ďalšie programy
   cs: Další programy
+settings.group_portal:
+  en: "File picker"
+  zh-TW: "檔案選擇器"
+  zh-CN: "文件选择器"
+  de: "Dateiauswahl"
+  es: "Selector de archivos"
+  pt-BR: "Seletor de arquivos"
+  ja: "ファイル選択"
+  ru: "Выбор файлов"
+  fr: "Sélecteur de fichiers"
+  ko: "파일 선택기"
+  th: "ตัวเลือกไฟล์"
+  vi: "Trình chọn tệp"
+  it: "Selettore di file"
+  pl: "Wybór plików"
+  uk: "Вибір файлів"
+  sk: "Výber súborov"
+  cs: "Výběr souborů"
 settings.recycle_pinned:
   en: "Recycle Bin in the sidebar"
   zh-TW: "資源回收筒放在側邊欄"

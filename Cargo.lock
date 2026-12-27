@@ -348,16 +348,19 @@ dependencies = [
  "arke-remote",
  "arke-ui",
  "arke-video",
+ "ashpd",
  "base64 0.22.1",
  "embed-resource",
  "env_logger",
  "flate2",
  "foldhash",
+ "futures",
  "gpui-pre",
  "gpui-pre-platform",
  "gpui-pre-windows",
  "image",
  "log",
+ "mime_guess",
  "minisign",
  "minisign-verify",
  "parking_lot",
@@ -375,6 +378,7 @@ dependencies = [
  "unicode-segmentation",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "zbus",
  "zip",
 ]
 
@@ -606,6 +610,7 @@ version = "0.13.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fb8421aaa9644a5faf26735f258b669b15f063313ef8f8e2bdb28912a1a6f111"
 dependencies = [
+ "async-trait",
  "enumflags2",
  "futures-channel",
  "futures-util",
@@ -4724,6 +4729,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "mime"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
+
+[[package]]
+name = "mime_guess"
+version = "2.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
+dependencies = [
+ "mime",
+ "unicase",
+]
+
+[[package]]
 name = "minisign"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7914,7 +7935,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

@@ -13,6 +13,8 @@ mod file_ops;
 pub(crate) mod http;
 mod icons;
 mod instance;
+pub(crate) mod picker;
+pub(crate) mod portal;
 pub(crate) mod shell;
 pub(crate) mod sys;
 pub(crate) mod takeover;
