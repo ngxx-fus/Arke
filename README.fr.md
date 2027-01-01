@@ -299,8 +299,10 @@ commit étiqueté seront signés, et j'approuve chaque version à la main avant 
 
 Arke ne collecte ni n'envoie aucune donnée vous concernant ou concernant vos fichiers. Il ne se
 connecte à Internet que pour consulter GitHub à la recherche d'une nouvelle version (désactivable),
-pour en télécharger une, et pour atteindre les emplacements réseau que vous ouvrez vous-même
-([détails](docs/system-changes.md#network-access), en anglais).
+pour en télécharger une, et pour atteindre les emplacements réseau que vous utilisez. Quand
+« Rechercher dans ce PC » est activé, il indexe aussi vos lecteurs réseau et les partages ouverts
+récemment, sauf si vous désactivez cette option ([politique de confidentialité](docs/privacy.md),
+[détails](docs/system-changes.md#network-access), en anglais).
 
 ## Remerciements
 

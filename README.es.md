@@ -292,8 +292,10 @@ partir de un commit con etiqueta, y yo apruebo a mano cada versión antes de fir
 
 Arke no recopila ni envía ningún dato sobre usted ni sobre sus archivos. Solo se conecta a internet
 para consultar GitHub en busca de una versión nueva (se puede desactivar), para descargarla y para
-acceder a las ubicaciones de red que usted mismo abre
-([detalles](docs/system-changes.md#network-access), en inglés).
+acceder a las ubicaciones de red que usted utiliza. Con «Buscar en este equipo» activado, también
+indexa sus unidades de red y los recursos compartidos abiertos recientemente, salvo que lo desactive
+([política de privacidad](docs/privacy.md), [detalles](docs/system-changes.md#network-access), en
+inglés).
 
 ## Agradecimientos
 

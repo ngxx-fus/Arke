@@ -296,8 +296,10 @@ aus einem getaggten Commit baut, und ich gebe jede Version vor dem Signieren von
 
 Arke erhebt oder sendet keine Daten über Sie oder Ihre Dateien. Es geht nur online, um auf GitHub
 nach einer neuen Version zu suchen (abschaltbar), um eine herunterzuladen und um die
-Netzwerkorte zu erreichen, die Sie selbst öffnen
-([Details](docs/system-changes.md#network-access), auf Englisch).
+Netzwerkorte zu erreichen, die Sie verwenden. Ist „Diesen PC durchsuchen“ eingeschaltet, indiziert
+Arke auch Ihre Netzlaufwerke und zuletzt geöffnete Freigaben, sofern Sie das nicht abschalten
+([Datenschutzerklärung](docs/privacy.md), [Details](docs/system-changes.md#network-access), auf
+Englisch).
 
 ## Danksagung
 

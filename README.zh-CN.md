@@ -234,7 +234,7 @@ Arke 正在向 SignPath Foundation 申请代码签名，目前发布的版本还
 
 ## 隐私
 
-Arke 不会收集或发送任何关于你或你的文件的数据。它只会在这些时候联网：到 GitHub 检查新版本（可以关闭）、下载新版，以及连接到你自己打开的网络位置（[详细说明](docs/system-changes.md#network-access)，英文）。
+Arke 不会收集或发送任何关于你或你的文件的数据。它只会在这些时候联网：到 GitHub 检查新版本（可以关闭）、下载新版，以及连接到你使用的网络位置。打开“搜索整台电脑”后，它也会索引你的网络驱动器和最近打开的共享文件夹，这一项可以关闭（[隐私政策](docs/privacy.md)、[详细说明](docs/system-changes.md#network-access)，英文）。
 
 ## 致谢
 

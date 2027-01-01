@@ -117,7 +117,10 @@ Add New › Application, choose Arke, and give it Meta+E.
 
 Arke goes online only to check GitHub for a new version (about once an hour, can be turned off in
 Settings › About and updates), to download one, and to reach the network shares, SFTP, WebDAV and
-FTP locations you open yourself.
+FTP locations you use. With "Search this PC" on, it also lists the names on your network drives and
+the shares you opened recently, to index them, unless you turn off "Add network drives and recently
+opened shares automatically" in Settings › Search. The [privacy policy](privacy.md) says what stays
+on your PC.
 
 If GitHub is slow or blocked where you are, Settings › About and updates › Download route sends update
 checks and downloads through a mirror (an `https://` address put in front of GitHub's) or an HTTP

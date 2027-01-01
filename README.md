@@ -280,8 +280,9 @@ signed, and I approve each release by hand before it is signed.
 ## Privacy
 
 Arke doesn't collect or send any data about you or your files. It goes online only to check GitHub for
-a new version (can be turned off), to download one, and to reach the network locations you open
-yourself ([details](docs/system-changes.md#network-access)).
+a new version (can be turned off), to download one, and to reach the network locations you use. With
+"Search this PC" on, it also indexes your network drives and recently opened shares, unless you turn
+that off ([privacy policy](docs/privacy.md), [details](docs/system-changes.md#network-access)).
 
 ## Acknowledgements
 

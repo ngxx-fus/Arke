@@ -290,7 +290,10 @@ partir de um commit com tag, e eu aprovo cada versão manualmente antes da assin
 
 O Arke não coleta nem envia nenhum dado sobre você ou seus arquivos. Ele só se conecta à internet
 para consultar o GitHub por uma nova versão (pode ser desativado), para baixá-la e para acessar os
-locais de rede que você mesmo abre ([detalhes](docs/system-changes.md#network-access), em inglês).
+locais de rede que você usa. Com "Pesquisar neste computador" ativado, ele também indexa suas unidades
+de rede e os compartilhamentos abertos recentemente, a menos que você desative isso
+([política de privacidade](docs/privacy.md), [detalhes](docs/system-changes.md#network-access), em
+inglês).
 
 ## Agradecimentos
 
