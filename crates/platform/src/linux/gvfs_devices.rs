@@ -241,6 +241,9 @@ fn object(name: String, meta: &std::fs::Metadata) -> Object {
 
 impl Portable for Gvfs {
     fn devices(&self) -> RemoteResult<Vec<Device>> {
+        if self.ask_bus {
+            automount_portable();
+        }
         Ok(self
             .mounts()
             .into_iter()
@@ -319,7 +322,9 @@ impl Gvfs {
 }
 
 /// Tells on `tx` ([`DriveEvent::Phones`]) when gvfs mounts or unmounts anything, from a thread of
-/// its own; ends when the bus can't be listened to or the receiver is gone.
+/// its own; ends when the bus can't be listened to or the receiver is gone. Also watches for new
+/// portable volumes (`gphoto2://`, `mtp://`) and mounts them so cameras and phones show up even
+/// without a desktop environment's volume daemon.
 pub fn watch(tx: flume::Sender<DriveEvent>) {
     crate::spawn_thread("gvfs-mounts", move || {
         let Ok(bus) = zbus::blocking::Connection::session() else {
@@ -341,6 +346,115 @@ pub fn watch(tx: flume::Sender<DriveEvent>) {
             }
         }
     });
+    crate::spawn_thread("gvfs-volumes", move || {
+        let Ok(bus) = zbus::blocking::Connection::session() else {
+            return;
+        };
+        let Ok(rule) = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface("org.gtk.Private.RemoteVolumeMonitor")
+            .and_then(|b| b.member("VolumeAdded"))
+            .map(zbus::match_rule::Builder::build)
+        else {
+            return;
+        };
+        let Ok(signals) = zbus::blocking::MessageIterator::for_match_rule(rule, &bus, None) else {
+            return;
+        };
+        for signal in signals {
+            if signal.is_ok() {
+                automount_portable();
+            }
+        }
+    });
+}
+
+/// Mounts any unmounted `gphoto2://` or `mtp://` volume that gvfs says should automount.
+fn automount_portable() {
+    use std::process::{Command, Stdio};
+    let Ok(out) = Command::new("gio")
+        .args(["mount", "-li"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return;
+    };
+    if !out.status.success() {
+        return;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    for uri in unmounted_portable_uris(&text) {
+        let _ = Command::new("gio")
+            .args(["mount", &uri])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+/// Activation URIs of unmounted `gphoto2://` and `mtp://` volumes in `gio mount -li` output.
+fn unmounted_portable_uris(output: &str) -> Vec<String> {
+    #[derive(Default)]
+    struct Volume {
+        indent: usize,
+        uri: Option<String>,
+        can_mount: bool,
+        should_automount: bool,
+        has_mount: bool,
+    }
+
+    let mut out = Vec::new();
+    let mut current: Option<Volume> = None;
+
+    let flush = |vol: Volume, out: &mut Vec<String>| {
+        if vol.can_mount
+            && vol.should_automount
+            && !vol.has_mount
+            && let Some(uri) = vol.uri
+            && TYPES
+                .iter()
+                .any(|kind| uri.starts_with(kind) && uri[kind.len()..].starts_with("://"))
+        {
+            out.push(uri);
+        }
+    };
+
+    for line in output.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let indent = line.len() - trimmed.len();
+        if let Some(vol) = current.as_mut() {
+            if indent <= vol.indent {
+                let done = current.take().expect("just checked");
+                flush(done, &mut out);
+            } else {
+                if trimmed.starts_with("Mount(") {
+                    vol.has_mount = true;
+                } else if let Some(uri) = trimmed.strip_prefix("activation_root=") {
+                    vol.uri = Some(uri.trim().to_owned());
+                } else if trimmed == "can_mount=1" {
+                    vol.can_mount = true;
+                } else if trimmed == "should_automount=1" {
+                    vol.should_automount = true;
+                }
+                continue;
+            }
+        }
+        if trimmed.starts_with("Volume(") {
+            current = Some(Volume {
+                indent,
+                ..Volume::default()
+            });
+        }
+    }
+    if let Some(done) = current {
+        flush(done, &mut out);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -480,5 +594,44 @@ mod tests {
         assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].name, devices[1].name);
         assert_ne!(devices[0].key, devices[1].key);
+    }
+
+    #[test]
+    fn unmounted_portable_volumes_are_picked_up_from_gio_output() {
+        let sample = "\
+Drive(0): WD PC
+  Volume(0): Root
+    activation_root=file:///
+    can_mount=1
+    should_automount=1
+Volume(0): Canon Digital Camera
+  Type: GProxyVolume (GProxyVolumeMonitorGPhoto2)
+  activation_root=gphoto2://Canon_Inc._Canon_Digital_Camera_123/
+  can_mount=1
+  should_automount=1
+Volume(1): Pixel 7
+  Type: GProxyVolume (GProxyVolumeMonitorMTP)
+  activation_root=mtp://Google_Pixel_7_ABC/
+  can_mount=1
+  should_automount=1
+  Mount(0): Pixel 7 -> mtp://Google_Pixel_7_ABC/
+    can_unmount=1
+Volume(2): Locked Phone
+  Type: GProxyVolume (GProxyVolumeMonitorMTP)
+  activation_root=mtp://Google_Pixel_8_DEF/
+  can_mount=1
+  should_automount=1
+Volume(3): Manual Camera
+  activation_root=gphoto2://Manual/
+  can_mount=1
+  should_automount=0
+";
+        assert_eq!(
+            unmounted_portable_uris(sample),
+            vec![
+                "gphoto2://Canon_Inc._Canon_Digital_Camera_123/".to_owned(),
+                "mtp://Google_Pixel_8_DEF/".to_owned(),
+            ]
+        );
     }
 }
