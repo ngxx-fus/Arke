@@ -24,6 +24,8 @@ pub fn watch_drives() -> flume::Receiver<DriveEvent> {
     let (tx, rx) = flume::unbounded();
     // Phones are mounted by gvfs inside its own folder, which the mount table doesn't show.
     super::gvfs_devices::watch(tx.clone());
+    // Unmounted USB sticks don't appear in mountinfo until mounted.
+    super::udisks::watch_udisks(tx.clone());
     crate::spawn_thread("mount-watch", move || run(&tx));
     rx
 }

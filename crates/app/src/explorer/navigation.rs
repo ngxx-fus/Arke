@@ -188,6 +188,25 @@ impl Explorer {
             cx.emit(ExplorerEvent::LockedNav { path, select });
             return;
         }
+        #[cfg(target_os = "linux")]
+        if kind != NavKind::Refresh && arke_platform::linux::udisks::is_unmounted_block(&path) {
+            let shell = Arc::clone(&self.services.shell);
+            let dev = path.clone();
+            let task = crate::ask::on_thread("mount-drive", move || shell.mount_drive(&dev));
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                let _ = this.update(cx, |this, cx| match result {
+                    Some(Ok(mounted)) => this.go_to(mounted, kind, select, cx),
+                    Some(Err(err)) => {
+                        this.notice.text = Some(err.to_string());
+                        cx.notify();
+                    }
+                    None => {}
+                });
+            })
+            .detach();
+            return;
+        }
         self.go_to(path, kind, select, cx);
     }
 

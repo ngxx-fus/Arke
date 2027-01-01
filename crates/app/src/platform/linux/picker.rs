@@ -75,6 +75,7 @@ pub(crate) fn run(request: PickerRequest) -> std::process::ExitCode {
         .run(move |cx| {
             crate::platform::sys::sync_ui_settings(cx);
             let services = services(cx);
+            crate::follow_settings::follow_drive_removals(cx, &services);
             let start_path = start_folder(&request_for_window);
             let bounds = WindowBounds::Windowed(gpui::Bounds::centered(
                 None,

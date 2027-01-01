@@ -991,7 +991,12 @@ impl Workspace {
         *picker.result.lock() = Some(crate::platform::portal::PickerResponse {
             paths: paths
                 .into_iter()
-                .map(|path| path.into_os_string().into_vec())
+                .map(|path| {
+                    arke_platform::linux::gvfs_devices::local_path(&path)
+                        .unwrap_or(path)
+                        .into_os_string()
+                        .into_vec()
+                })
                 .collect(),
             choices,
             current_filter: picker.filter_index,

@@ -2059,6 +2059,11 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = (root, owner);
         Err(ShellError::Unsupported)
     }
+    /// Mounts an unmounted block device (such as a USB drive on Linux) and returns its mount point.
+    fn mount_drive(&self, device: &Path) -> Result<PathBuf, ShellError> {
+        let _ = device;
+        Err(ShellError::Unsupported)
+    }
     /// Windows' Disk Cleanup for the drive at `root`. Background thread.
     fn disk_cleanup(&self, root: &Path) -> Result<(), ShellError> {
         let _ = root;

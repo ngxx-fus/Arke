@@ -125,6 +125,16 @@ impl Gvfs {
     }
 }
 
+/// Resolves an `mtp://<key>/<subpath>` location to its local `gvfsd-fuse` path, if mounted.
+pub fn local_path(path: &Path) -> Option<PathBuf> {
+    let rest = path.to_str()?.strip_prefix("mtp://")?;
+    let (key, subpath) = match rest.split_once('/') {
+        Some((k, s)) => (k, s),
+        None => (rest, ""),
+    };
+    Gvfs::new().resolve(key, subpath).ok()
+}
+
 /// A device's key, from its folder (what tells two phones of one model apart) and its name.
 fn key_of(path: &Path, name: &str) -> String {
     let folder = path

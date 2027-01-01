@@ -257,6 +257,7 @@ impl Workspace {
                     });
             }
             SidebarAction::FormatDrive(path) => {
+                self.leave_drive(&path, cx);
                 let owner = Explorer::owner_from(window);
                 // Its reasons are whole sentences.
                 self.active_view()

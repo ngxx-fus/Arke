@@ -2555,6 +2555,10 @@ impl Shell for RemoteShell {
         on_disk(root)?;
         self.inner.format_drive(root, owner)
     }
+    fn mount_drive(&self, device: &Path) -> Result<PathBuf, ShellError> {
+        on_disk(device)?;
+        self.inner.mount_drive(device)
+    }
     fn disk_cleanup(&self, root: &Path) -> Result<(), ShellError> {
         on_disk(root)?;
         self.inner.disk_cleanup(root)

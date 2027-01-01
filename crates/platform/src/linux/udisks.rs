@@ -40,6 +40,16 @@ type Objects = HashMap<OwnedObjectPath, HashMap<String, Props>>;
 struct Block {
     /// Its object path.
     path: String,
+    /// Its `/dev/...` path.
+    device: PathBuf,
+    /// Filesystem label (when any).
+    label: String,
+    /// Size in bytes.
+    size: u64,
+    /// Usage (`filesystem`, `crypto`, ...).
+    id_usage: String,
+    hint_ignore: bool,
+    has_filesystem: bool,
     /// The drive it is on (its object path); none for a device that isn't on one.
     drive: Option<String>,
     /// For an unlocked encrypted volume, the encrypted device under it.
@@ -48,6 +58,17 @@ struct Block {
     mounts: Vec<PathBuf>,
     /// Whether it is an encrypted device that can be locked.
     encrypted: bool,
+}
+
+/// An unmounted USB/removable partition reported by UDisks2.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnmountedVolume {
+    /// Block device path (e.g. `/dev/sdb1`).
+    pub device: PathBuf,
+    /// Display label for the volume.
+    pub label: String,
+    /// Volume size in bytes.
+    pub size: u64,
 }
 
 /// A physical drive.
@@ -61,6 +82,9 @@ struct DriveInfo {
     path: String,
     /// The name UDisks gives it (vendor, model, serial); empty when it has none.
     id: String,
+    model_name: String,
+    connection_bus: String,
+    removable: bool,
     ejectable: bool,
     can_power_off: bool,
     optical: bool,
@@ -123,6 +147,34 @@ fn object(props: &Props, name: &str) -> Option<String> {
     }
 }
 
+/// A NUL-terminated byte-string property into a `PathBuf`.
+fn byte_path(props: &Props, name: &str) -> PathBuf {
+    let Some(Value::Array(bytes)) = props.get(name).map(|v| &**v) else {
+        return PathBuf::new();
+    };
+    let raw: Vec<u8> = bytes
+        .inner()
+        .iter()
+        .filter_map(|b| match b {
+            Value::U8(n) => Some(*n),
+            _ => None,
+        })
+        .take_while(|&n| n != 0)
+        .collect();
+    if raw.is_empty() {
+        PathBuf::new()
+    } else {
+        PathBuf::from(OsString::from_vec(raw))
+    }
+}
+
+fn u64_prop(props: &Props, name: &str) -> u64 {
+    match props.get(name).map(|v| &**v) {
+        Some(Value::U64(n)) => *n,
+        _ => 0,
+    }
+}
+
 /// The paths of a `MountPoints` property: byte strings that end with a NUL.
 fn mount_points(props: &Props) -> Vec<PathBuf> {
     let Some(Value::Array(points)) = props.get("MountPoints").map(|v| &**v) else {
@@ -174,6 +226,9 @@ fn model(objects: &Objects) -> Model {
             model.drives.push(DriveInfo {
                 path: path.as_str().to_owned(),
                 id: text(props, "Id").unwrap_or_default().to_owned(),
+                model_name: text(props, "Model").unwrap_or_default().to_owned(),
+                connection_bus: text(props, "ConnectionBus").unwrap_or_default().to_owned(),
+                removable: flag(props, "Removable"),
                 ejectable: flag(props, "Ejectable"),
                 can_power_off: flag(props, "CanPowerOff"),
                 optical,
@@ -188,6 +243,12 @@ fn model(objects: &Objects) -> Model {
         if let Some(block) = interfaces.get(BLOCK) {
             model.blocks.push(Block {
                 path: path.as_str().to_owned(),
+                device: byte_path(block, "Device"),
+                label: text(block, "IdLabel").unwrap_or_default().to_owned(),
+                size: u64_prop(block, "Size"),
+                id_usage: text(block, "IdUsage").unwrap_or_default().to_owned(),
+                hint_ignore: flag(block, "HintIgnore"),
+                has_filesystem: interfaces.contains_key(FILESYSTEM),
                 drive: object(block, "Drive"),
                 backing: object(block, "CryptoBackingDevice"),
                 mounts: interfaces.get(FILESYSTEM).map_or_default(mount_points),
@@ -215,13 +276,19 @@ impl Model {
         None
     }
 
-    /// The drive whose file system is mounted at `root`.
+    /// The drive whose file system is mounted at `root`, or whose block device is `root`.
     fn drive_at(&self, root: &Path) -> Option<&DriveInfo> {
         let block = self
             .blocks
             .iter()
-            .find(|b| b.mounts.iter().any(|m| m == root))?;
+            .find(|b| b.mounts.iter().any(|m| m == root) || (!b.device.as_os_str().is_empty() && b.device == root))?;
         self.drive_of(block)
+    }
+
+    fn block_for(&self, root: &Path) -> Option<&Block> {
+        self.blocks
+            .iter()
+            .find(|b| b.mounts.iter().any(|m| m == root) || (!b.device.as_os_str().is_empty() && b.device == root))
     }
 
     /// Whether anything is mounted at `root`.
@@ -478,12 +545,174 @@ fn is_optical_name(name: &str) -> bool {
     })
 }
 
+/// Unmounted USB or removable partitions with a mountable filesystem.
+pub fn unmounted_usb_partitions() -> Vec<UnmountedVolume> {
+    let Ok(model) = model_now() else {
+        return Vec::new();
+    };
+    let mut out: Vec<UnmountedVolume> = model
+        .blocks
+        .iter()
+        .filter(|b| {
+            b.has_filesystem
+                && b.mounts.is_empty()
+                && !b.hint_ignore
+                && b.id_usage == "filesystem"
+                && !b.device.as_os_str().is_empty()
+        })
+        .filter_map(|b| {
+            let drive = model.drive_of(b)?;
+            if !(drive.removable || drive.connection_bus == "usb") {
+                return None;
+            }
+            let label = if !b.label.trim().is_empty() {
+                b.label.trim().to_owned()
+            } else if !drive.model_name.trim().is_empty() {
+                drive.model_name.trim().to_owned()
+            } else {
+                b.device
+                    .file_name()
+                    .map_or_else(|| "USB Drive".to_owned(), |n| n.to_string_lossy().into_owned())
+            };
+            Some(UnmountedVolume {
+                device: b.device.clone(),
+                label,
+                size: b.size,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.device.cmp(&b.device));
+    out
+}
+
+/// Whether `path` is an unmounted `/dev/...` block device node.
+pub fn is_unmounted_block(path: &Path) -> bool {
+    use std::os::unix::fs::FileTypeExt as _;
+    path.starts_with("/dev")
+        && std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_block_device())
+}
+
+/// Mounts the block device `device` (e.g. `/dev/sdb1`) via UDisks2 and returns its mount point.
+pub fn mount_device(device: &Path) -> Result<PathBuf, EjectError> {
+    let bus = Connection::system().map_err(|e| eject_error(&e))?;
+    let model = model(&objects(&bus).map_err(|e| eject_error(&e))?);
+    let block = model
+        .blocks
+        .iter()
+        .find(|b| b.device == device && b.has_filesystem)
+        .ok_or(EjectError::NotFound)?;
+    if let Some(existing) = block.mounts.first() {
+        return Ok(existing.clone());
+    }
+    let options: HashMap<&str, Value<'_>> = HashMap::new();
+    let reply = bus
+        .call_method(
+            Some(NAME),
+            block.path.as_str(),
+            Some(FILESYSTEM),
+            "Mount",
+            &(options,),
+        )
+        .map_err(|e| eject_error(&e))?;
+    let mount_path = reply
+        .body()
+        .deserialize::<String>()
+        .map_err(|e| eject_error(&e))?;
+    Ok(PathBuf::from(mount_path))
+}
+
+/// Formats the filesystem on the block device at `root` (either mount point or `/dev/...`).
+pub fn format_device(root: &Path, fs_type: &str, label: &str) -> Result<(), String> {
+    let bus = Connection::system().map_err(|e| e.to_string())?;
+    let model = model(&objects(&bus).map_err(|e| e.to_string())?);
+    let block = model
+        .block_for(root)
+        .ok_or_else(|| "Device not found in UDisks2".to_owned())?;
+    if !block.mounts.is_empty() {
+        match call(&bus, &block.path, FILESYSTEM, "Unmount") {
+            Err(e) if is_not_mounted(&e) => {}
+            Err(e) => return Err(eject_error(&e).to_string()),
+            Ok(()) => {}
+        }
+    }
+    let mut options: HashMap<&str, Value<'_>> = HashMap::new();
+    if !label.trim().is_empty() {
+        options.insert("label", Value::from(label.trim()));
+    }
+    if fs_type == "ext4" {
+        options.insert("take-ownership", Value::from(true));
+    }
+    bus.call_method(
+        Some(NAME),
+        block.path.as_str(),
+        Some(BLOCK),
+        "Format",
+        &(fs_type, options),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Watches UDisks2 on the system bus for added/removed block devices (including unmounted USBs).
+pub fn watch_udisks(tx: flume::Sender<crate::DriveEvent>) {
+    crate::spawn_thread("udisks-watch", move || {
+        let Ok(bus) = Connection::system() else {
+            return;
+        };
+        let Ok(rule) = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface(OBJECT_MANAGER)
+            .and_then(|b| b.sender(NAME))
+            .map(zbus::match_rule::Builder::build)
+        else {
+            return;
+        };
+        let Ok(signals) = zbus::blocking::MessageIterator::for_match_rule(rule, &bus, None) else {
+            return;
+        };
+        for signal in signals {
+            if signal.is_ok() && tx.send(crate::DriveEvent::Changed).is_err() {
+                return;
+            }
+        }
+    });
+}
+
 /// The class of the mount at `root`; `None` for a share or a path on no mount.
 fn class_at(root: &Path) -> Option<Class> {
+    if is_unmounted_block(root) {
+        return Some(class_of_device(root));
+    }
     let all = mounts::mounts();
     let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mount = mounts::mount_of(&all, &real)?;
     (!mount.is_network()).then(|| class_of(mount))
+}
+
+fn class_of_device(dev: &Path) -> Class {
+    let canonical = std::fs::canonicalize(dev).unwrap_or_else(|_| dev.to_path_buf());
+    let name = canonical
+        .file_name()
+        .map_or_default(|n| n.to_string_lossy().into_owned());
+    let optical = is_optical_name(&name);
+    let sys_block = Path::new("/sys/class/block").join(&name);
+    let usb = std::fs::canonicalize(&sys_block).is_ok_and(|p| {
+        p.components()
+            .any(|c| c.as_os_str().as_bytes().starts_with(b"usb"))
+    });
+    let removable = std::fs::read_to_string(sys_block.join("removable"))
+        .or_else(|_| {
+            std::fs::canonicalize(&sys_block)
+                .ok()
+                .and_then(|p| p.parent().map(|par| std::fs::read_to_string(par.join("removable"))))
+                .unwrap_or(Err(std::io::Error::from(std::io::ErrorKind::NotFound)))
+        })
+        .is_ok_and(|s| s.trim() == "1");
+    Class {
+        optical,
+        removable,
+        usb,
+    }
 }
 
 /// Whether the folder at `root` is on a drive that can be taken out: a stick or a card (the

@@ -548,6 +548,7 @@ impl Shell for SystemShell {
         let home = arke_platform::paths::home();
         let mut places = folder_places(&home);
         places.extend(drive_places(&mounts::mounts(), &home));
+        places.extend(unmounted_usb_places());
         places.extend(share_places(
             &arke_platform::linux::gvfs_devices::gvfs_root(),
         ));
@@ -1263,6 +1264,14 @@ impl Shell for SystemShell {
         Ok(arke_platform::linux::udisks::eject(root)?)
     }
 
+    fn mount_drive(&self, device: &Path) -> Result<PathBuf, ShellError> {
+        Ok(arke_platform::linux::udisks::mount_device(device)?)
+    }
+
+    fn format_drive(&self, root: &Path, _owner: Option<WindowRef>) -> Result<(), ShellError> {
+        format_linux_drive(root)
+    }
+
     /// The desktop's own "Open" dialog, through the XDG desktop portal.
     fn pick_file(
         &self,
@@ -1317,6 +1326,62 @@ impl Shell for SystemShell {
     fn taskbar_app_id(&self) -> Option<String> {
         Some(desktop_entry::APP_ID.to_owned())
     }
+}
+
+/// Unmounted USB/removable partitions from UDisks2, shown under This PC and mounted on click.
+fn unmounted_usb_places() -> Vec<Place> {
+    arke_platform::linux::udisks::unmounted_usb_partitions()
+        .into_iter()
+        .map(|vol| Place {
+            label: vol.label,
+            path: vol.device,
+            kind: PlaceKind::Drive {
+                remote: false,
+                space: None,
+            },
+        })
+        .collect()
+}
+
+fn format_linux_drive(root: &Path) -> Result<(), ShellError> {
+    if let Some(disks) = apps::find_program("gnome-disks") {
+        let mut cmd = std::process::Command::new(disks);
+        if arke_platform::linux::udisks::is_unmounted_block(root) {
+            cmd.args(["--block-device", &root.to_string_lossy(), "--format-device"]);
+        }
+        cmd.spawn()?;
+        return Ok(());
+    }
+    if let Some(yad) = apps::find_program("yad") {
+        let title = format!("Format {}", root.display());
+        let out = std::process::Command::new(yad)
+            .args([
+                "--form",
+                "--title",
+                &title,
+                "--text",
+                "All data on this volume will be erased.",
+                "--field=Label",
+                "USB_DRIVE",
+                "--field=Filesystem:CB",
+                "vfat!exfat!ext4!ntfs",
+                "--button=Cancel:1",
+                "--button=Format:0",
+            ])
+            .output()?;
+        if !out.status.success() {
+            return Ok(());
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut parts = text.trim().split('|');
+        let label = parts.next().unwrap_or("");
+        let fs_type = parts.next().unwrap_or("vfat");
+        return arke_platform::linux::udisks::format_device(root, fs_type, label)
+            .map_err(|e| ShellError::Io(std::io::Error::other(e)));
+    }
+    Err(ShellError::Io(std::io::Error::other(
+        "Install `gnome-disks` or `yad` to format drives.",
+    )))
 }
 
 #[cfg(test)]
