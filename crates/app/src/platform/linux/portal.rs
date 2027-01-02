@@ -832,6 +832,21 @@ fn run_picker_process(
 ) -> Result<PickerResponse, PortalError> {
     let executable = std::env::current_exe()
         .map_err(|error| PortalError::Failed(format!("Could not find Arke executable: {error}")))?;
+    let executable = if executable.exists() {
+        executable
+    } else if let Some(stripped) = executable
+        .to_str()
+        .and_then(|s| s.strip_suffix(" (deleted)"))
+        .map(PathBuf::from)
+        .filter(|p| p.exists())
+    {
+        stripped
+    } else {
+        std::env::args_os()
+            .next()
+            .map(PathBuf::from)
+            .unwrap_or(executable)
+    };
     let mut child = Command::new(executable)
         .arg("--portal-picker")
         .stdin(Stdio::piped())
